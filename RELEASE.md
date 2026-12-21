@@ -7,6 +7,8 @@ Keep the state directory private because the index contains searchable text.
 ## What changed
 
 - The editor checks revisions before saving and keeps drafts when a save conflicts.
+- After a session expires, sign in with the same account in the same tab to recover a draft.
+  Reloading or closing the tab clears it.
 - Deletion acts on the selected link or visible files and asks for confirmation.
 - Uploads keep their original destination and refuse to overwrite existing files.
 - Search supports file contents, and directory and search results have page controls.
