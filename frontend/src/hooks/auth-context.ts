@@ -1,7 +1,17 @@
 import { createContext, useContext } from 'react'
 import type { User } from '../lib/types'
 
+interface EditorDraft {
+  userId: number
+  pathname: string
+  originalContent: string
+  content: string
+  revision: string
+}
+
 export interface AuthState {
+  draft: EditorDraft | null
+  setDraft: (draft: EditorDraft | null) => void
   user: User | null
   loading: boolean
   setupRequired: boolean | null

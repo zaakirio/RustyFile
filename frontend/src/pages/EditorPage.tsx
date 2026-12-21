@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useLocation, useNavigate, useBlocker } from 'react-router'
 import { NavArrowLeft, NavArrowRight } from 'iconoir-react'
+import { useAuth } from '../hooks/auth-context'
 import { api } from '../api/client'
 import { encodeFsPath, extractFsPath } from '../lib/paths'
 import { languageLabel } from '../lib/editorLanguage'
@@ -18,14 +19,18 @@ export default function EditorPage() {
   const filename = filePath.split('/').pop() ?? ''
   const language = languageLabel(filename)
 
-  const [originalContent, setOriginalContent] = useState('')
-  const [content, setContent] = useState('')
-  const [loading, setLoading] = useState(true)
+  const { user, draft, setDraft } = useAuth()
+  const [restored] = useState(() =>
+    draft && draft.userId === user?.id && draft.pathname === location.pathname ? draft : null,
+  )
+  const [originalContent, setOriginalContent] = useState(restored?.originalContent ?? '')
+  const [content, setContent] = useState(restored?.content ?? '')
+  const [loading, setLoading] = useState(!restored)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 })
 
-  const [revision, setRevision] = useState<string>()
+  const [revision, setRevision] = useState(restored?.revision)
   const modified = content !== originalContent
   const blocker = useBlocker(modified)
   useEffect(() => {
@@ -33,6 +38,14 @@ export default function EditorPage() {
     if (window.confirm('You have unsaved changes. Discard them?')) blocker.proceed()
     else blocker.reset()
   }, [blocker])
+
+  // Capture before the auth gate unmounts the editor. Keep the original revision for If-Match.
+  useEffect(() => {
+    if (!modified || !revision || !user) return
+    const capture = () => setDraft({ userId: user.id, pathname: location.pathname, originalContent, content, revision })
+    window.addEventListener('rustyfile:auth-expired', capture, true)
+    return () => window.removeEventListener('rustyfile:auth-expired', capture, true)
+  }, [modified, revision, user, location.pathname, originalContent, content, setDraft])
 
   // Warn on browser navigation when modified
   useEffect(() => {
@@ -47,6 +60,10 @@ export default function EditorPage() {
 
   // Load file content on mount
   useEffect(() => {
+    if (restored) {
+      setDraft(null)
+      return
+    }
     let cancelled = false
     const load = async () => {
       setLoading(true)
@@ -70,7 +87,7 @@ export default function EditorPage() {
     }
     load()
     return () => { cancelled = true }
-  }, [filePath])
+  }, [filePath, restored, setDraft])
 
   // Save handler
   const handleSave = useCallback(async () => {

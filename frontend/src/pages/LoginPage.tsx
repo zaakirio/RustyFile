@@ -1,22 +1,20 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate, Navigate } from 'react-router'
+import { Navigate } from 'react-router'
 import { LogIn } from 'iconoir-react'
 import { useAuth } from '../hooks/auth-context'
 import { ApiClientError } from '../api/client'
 
 export default function LoginPage() {
-  const { user, setupRequired, login, setupAdmin } = useAuth()
-  const navigate = useNavigate()
+  const { draft, user, setupRequired, login, setupAdmin } = useAuth()
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  // Redirect already-authenticated users to browse
   if (user && !setupRequired) {
-    return <Navigate to="/browse" replace />
+    return <Navigate to={draft?.userId === user.id ? draft.pathname : '/browse'} replace />
   }
 
   const isSetup = setupRequired === true
@@ -32,7 +30,6 @@ export default function LoginPage() {
       } else {
         await login(username, password)
       }
-      navigate('/browse')
     } catch (err) {
       if (err instanceof ApiClientError) {
         setError(err.message)
@@ -59,6 +56,11 @@ export default function LoginPage() {
           </p>
         </div>
 
+        {draft && (
+          <p role="status" className="font-mono text-[13px] text-primary mb-5">
+            Session expired. Sign in with the same account to recover your unsaved changes.
+          </p>
+        )}
         <div className="space-y-5">
           <div>
             <label htmlFor="username" className="block font-mono text-[13px] text-muted uppercase tracking-wider mb-2">

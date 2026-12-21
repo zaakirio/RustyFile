@@ -2,9 +2,10 @@ import { useState, useEffect, useCallback } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../api/client'
 import type { User, AuthResponse, SetupStatus } from '../lib/types'
-import { AuthContext } from './auth-context'
+import { AuthContext, type AuthState } from './auth-context'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [draft, setDraft] = useState<AuthState['draft']>(null)
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null)
@@ -47,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         username,
         password,
       })
+      setDraft(previous => previous?.userId === res.user.id ? previous : null)
       setUser(res.user)
       setSetupRequired(false)
     },
@@ -67,6 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const logout = useCallback(() => {
+    setDraft(null)
     setUser(null)
     api.post('/api/auth/logout').catch((err) => {
       if (import.meta.env.DEV) console.warn('Logout request failed:', err)
@@ -75,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, setupRequired, login, setupAdmin, logout }}
+      value={{ draft, setDraft, user, loading, setupRequired, login, setupAdmin, logout }}
     >
       {children}
     </AuthContext.Provider>
