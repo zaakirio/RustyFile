@@ -142,7 +142,7 @@ export default function PlayerPage() {
 
           {/* Custom controls overlay */}
           <div
-            className={`absolute inset-0 transition-opacity duration-200 ${
+            className={`pointer-events-none absolute inset-0 transition-opacity duration-200 ${
               controlsVisible || isTouchDevice ? 'opacity-100' : 'opacity-0'
             }`}
           >

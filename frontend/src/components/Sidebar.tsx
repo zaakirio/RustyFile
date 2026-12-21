@@ -1,30 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { NavLink } from 'react-router'
 import { Folder, HardDrive, ShareAndroid } from 'iconoir-react'
-import { api } from '../api/client'
-import type { DirListing } from '../lib/types'
+import { useFiles } from '../hooks/useFiles'
+import { encodeFsPath } from '../lib/paths'
+import { useFileEvents } from '../hooks/useFileEvents'
 
 export default function Sidebar() {
-  const [dirs, setDirs] = useState<{ name: string; path: string }[]>([])
-  const [loadError, setLoadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    api
-      .get<DirListing>('/api/fs', controller.signal)
-      .then((listing) => {
-        setDirs(
-          listing.items
-            .filter((i) => i.is_dir)
-            .map((i) => ({ name: i.name, path: i.path })),
-        )
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        setLoadError(err instanceof Error ? err.message : 'Failed to load directories')
-      })
-    return () => controller.abort()
-  }, [])
+  const [version, setVersion] = useState(0)
+  useFileEvents('', () => setVersion(v => v + 1))
+  const page = useFiles('', 0, 'name:asc', version)
+  const dirs = page?.listing?.items.filter(item => item.is_dir) ?? []
+  const loadError = page?.error
 
   return (
     <div className="flex flex-col h-full">
@@ -73,7 +59,7 @@ export default function Sidebar() {
         {dirs.map((d) => (
           <NavLink
             key={d.path}
-            to={`/browse/${d.path}`}
+            to={`/browse/${encodeFsPath(d.path)}`}
             className={({ isActive }) =>
               `flex items-center gap-3 h-10 px-3 font-mono text-[13px] uppercase tracking-wider transition-colors ${
                 isActive
@@ -86,6 +72,11 @@ export default function Sidebar() {
             {d.name}
           </NavLink>
         ))}
+        {page?.listing?.truncated && (
+          <NavLink to="/browse" className="block p-3 font-mono text-xs text-muted hover:text-primary">
+            VIEW ROOT LISTING
+          </NavLink>
+        )}
       </nav>
 
       {/* TODO: wire to /api/system/info when available */}

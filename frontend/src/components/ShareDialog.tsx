@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Copy, Xmark } from 'iconoir-react'
 import { createShare, shareUrl } from '../api/shares'
 import type { FileEntry, Share, ShareKind } from '../lib/types'
@@ -19,6 +19,13 @@ const EXPIRY_OPTIONS: { label: string; hours?: number }[] = [
 ]
 
 export default function ShareDialog({ entry, onClose, onCreated }: ShareDialogProps) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+
   const [kind, setKind] = useState<ShareKind>('download')
   const [password, setPassword] = useState('')
   const [expiry, setExpiry] = useState<string>('168') // default 7 days
@@ -59,8 +66,11 @@ export default function ShareDialog({ entry, onClose, onCreated }: ShareDialogPr
   }, [created])
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 px-4"
+    <dialog
+      ref={ref}
+      className="m-auto w-[min(90%,440px)] bg-surface text-text-main backdrop:bg-background/80"
+      aria-labelledby="share-title"
+      onCancel={onClose}
       onClick={onClose}
     >
       <div
@@ -68,7 +78,7 @@ export default function ShareDialog({ entry, onClose, onCreated }: ShareDialogPr
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
-          <h2 className="font-mono text-[14px] font-bold text-primary uppercase tracking-widest">
+          <h2 id="share-title" className="break-all font-mono text-[14px] font-bold text-primary uppercase tracking-widest">
             [ SHARE: {entry.name} ]
           </h2>
           <button
@@ -84,12 +94,13 @@ export default function ShareDialog({ entry, onClose, onCreated }: ShareDialogPr
         {created ? (
           <div className="space-y-4">
             <p className="font-mono text-[12px] text-muted uppercase tracking-wider">
-              LINK READY — ANYONE WITH THIS URL CAN {created.kind === 'drop' ? 'UPLOAD' : 'DOWNLOAD'}
+              LINK READY. ANYONE WITH THIS URL CAN {created.kind === 'drop' ? 'UPLOAD' : 'DOWNLOAD'}
               {created.has_password ? ' (PASSWORD REQUIRED)' : ''}
             </p>
             <div className="flex items-stretch gap-2">
               <input
                 type="text"
+                aria-label="Share URL"
                 readOnly
                 value={shareUrl(created.token)}
                 onFocus={(e) => e.target.select()}
@@ -209,6 +220,6 @@ export default function ShareDialog({ entry, onClose, onCreated }: ShareDialogPr
           </div>
         )}
       </div>
-    </div>
+    </dialog>
   )
 }

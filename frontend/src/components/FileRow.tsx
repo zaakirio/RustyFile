@@ -1,238 +1,99 @@
-import { useState, memo, createElement } from 'react'
+import { memo, createElement } from 'react'
+import { Link } from 'react-router'
 import { Trash, Download, EditPencil, Expand, ShareAndroid } from 'iconoir-react'
 import type { FileEntry } from '../lib/types'
 import { formatSize, formatDate } from '../lib/format'
 import { getFileIcon } from '../lib/icons'
-import { isTextFile } from '../lib/paths'
-import { encodeFsPath } from '../lib/paths'
+import { encodeFsPath, isTextFile } from '../lib/paths'
 import { isExtractableArchive, directoryZipUrl } from '../lib/archive'
 
 interface FileRowProps {
   entry: FileEntry
-  onItemClick: (entry: FileEntry) => void
   onDelete: (path: string) => void
   isSelected: boolean
-  selectMode: boolean
   onToggleSelect: (path: string) => void
-  showFullPath?: boolean
-  onExtract?: (path: string) => void
-  onShare?: (entry: FileEntry) => void
+  showFullPath: boolean
+  onExtract: (path: string) => void
+  onShare: (entry: FileEntry) => void
 }
 
-interface FileIconProps {
-  entry: FileEntry
-  width: number
-  height: number
-  strokeWidth: number
-  className?: string
+function openRoute(entry: FileEntry) {
+  if (entry.is_dir) return 'browse'
+  if (isTextFile(entry)) return 'edit'
+  if (entry.mime_type?.startsWith('video/') || entry.mime_type?.startsWith('audio/')) return 'play'
+  if (entry.mime_type?.startsWith('image/')) return 'preview'
 }
 
-function FileIcon({ entry, ...svgProps }: FileIconProps) {
-  // getFileIcon returns a statically defined icon component from a lookup
-  // table (it never creates components), so rendering it here is safe.
-  return createElement(getFileIcon(entry), svgProps)
-}
+const action = 'p-2 md:p-1.5 text-muted hover:text-primary focus-visible:text-primary'
 
 export default memo(function FileRow({
-  entry,
-  onItemClick,
-  onDelete,
-  isSelected,
-  selectMode,
-  onToggleSelect,
-  showFullPath,
-  onExtract,
-  onShare,
+  entry, onDelete, isSelected, onToggleSelect, showFullPath, onExtract, onShare,
 }: FileRowProps) {
-  const [hovered, setHovered] = useState(false)
-
-  const handleClick = () => {
-    if (selectMode) {
-      onToggleSelect(entry.path)
-    } else {
-      onItemClick(entry)
-    }
-  }
-
-  return (
+  const path = encodeFsPath(entry.path)
+  const label = showFullPath ? entry.path : entry.name
+  const route = openRoute(entry)
+  const download = entry.is_dir ? directoryZipUrl(entry.path) : `/api/fs/download/${path}`
+  const name = (
     <>
-      {/* Desktop row */}
-      <div
-        className={`hidden md:grid grid-cols-[1fr_120px_150px_120px] items-center h-11 px-4 cursor-pointer transition-colors group relative ${
-          isSelected ? 'bg-primary/10' : 'hover:bg-surface'
-        }`}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        onClick={handleClick}
-      >
-        {/* Name */}
-        <div className="flex items-center gap-3 min-w-0">
-          {/* Checkbox: visible on hover or in select mode */}
-          <label
-            className={`shrink-0 flex items-center justify-center w-[18px] h-[18px] transition-opacity ${
-              selectMode || hovered ? 'opacity-100' : 'opacity-0'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <input
-              type="checkbox"
-              checked={isSelected}
-              onChange={() => onToggleSelect(entry.path)}
-              className="w-3.5 h-3.5 accent-[var(--color-primary)] cursor-pointer"
-            />
-          </label>
-          <FileIcon
-            entry={entry}
-            width={18}
-            height={18}
-            strokeWidth={1.8}
-            className={`${entry.is_dir ? 'text-primary' : 'text-muted'} shrink-0 ${
-              selectMode || hovered ? '' : '-ml-[30px]'
-            } transition-all`}
-          />
-          <span
-            className={`truncate text-[14px] ${
-              entry.is_dir ? 'font-bold text-text-main' : 'text-text-main'
-            }`}
-          >
-            {showFullPath ? entry.path : entry.name}
-          </span>
-        </div>
-
-        {/* Size */}
-        <span className="font-mono text-[12px] text-muted uppercase tracking-wider">
-          {entry.is_dir ? '--' : formatSize(entry.size)}
+      {createElement(getFileIcon(entry), {
+        width: 18, height: 18, strokeWidth: 1.8,
+        className: `shrink-0 ${entry.is_dir ? 'text-primary' : 'text-muted'}`,
+      })}
+      <span className="min-w-0">
+        <span className={`block truncate text-[14px] ${entry.is_dir ? 'font-bold' : ''}`}>{label}</span>
+        <span className="block truncate md:hidden text-[11px] text-muted">
+          {entry.is_dir ? 'DIR' : formatSize(entry.size)} · {formatDate(entry.modified)}
         </span>
-
-        {/* Modified */}
-        <span
-          className="font-mono text-[12px] text-muted tracking-wider"
-          title={entry.modified}
-        >
-          {formatDate(entry.modified)}
-        </span>
-
-        {/* Quick actions (hover, not in select mode) */}
-        <div
-          className={`flex items-center justify-end gap-1 transition-opacity ${
-            hovered && !selectMode ? 'opacity-100' : 'opacity-0'
-          }`}
-        >
-          {!entry.is_dir && isTextFile(entry) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onItemClick(entry)
-              }}
-              className="p-1.5 text-muted hover:text-primary transition-colors"
-              title="Edit"
-              aria-label={`Edit ${entry.name}`}
-            >
-              <EditPencil width={14} height={14} strokeWidth={2} />
-            </button>
-          )}
-          {onExtract && isExtractableArchive(entry) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onExtract(entry.path)
-              }}
-              className="p-1.5 text-muted hover:text-primary transition-colors"
-              title="Extract here"
-              aria-label={`Extract ${entry.name}`}
-            >
-              <Expand width={14} height={14} strokeWidth={2} />
-            </button>
-          )}
-          {onShare && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onShare(entry)
-              }}
-              className="p-1.5 text-muted hover:text-primary transition-colors"
-              title="Share"
-              aria-label={`Share ${entry.name}`}
-            >
-              <ShareAndroid width={14} height={14} strokeWidth={2} />
-            </button>
-          )}
-          <a
-            href={
-              entry.is_dir
-                ? directoryZipUrl(entry.path)
-                : `/api/fs/download/${encodeFsPath(entry.path)}`
-            }
-            onClick={(e) => e.stopPropagation()}
-            className="p-1.5 text-muted hover:text-primary transition-colors"
-            title={entry.is_dir ? 'Download as ZIP' : 'Download'}
-            aria-label={
-              entry.is_dir ? `Download ${entry.name} as ZIP` : `Download ${entry.name}`
-            }
-          >
-            <Download width={14} height={14} strokeWidth={2} />
-          </a>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onDelete(entry.path)
-            }}
-            className="p-1.5 text-muted hover:text-primary transition-colors"
-            title="Delete"
-            aria-label={`Delete ${entry.name}`}
-          >
-            <Trash width={14} height={14} strokeWidth={2} />
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile row */}
-      <div
-        className={`md:hidden flex items-center h-12 px-4 cursor-pointer ${
-          isSelected ? 'bg-primary/10' : 'active:bg-surface'
-        }`}
-        onClick={handleClick}
-      >
-        {selectMode && (
-          <label className="shrink-0 mr-3" onClick={(e) => e.stopPropagation()}>
-            <input
-              type="checkbox"
-              checked={isSelected}
-              onChange={() => onToggleSelect(entry.path)}
-              className="w-4 h-4 accent-[var(--color-primary)] cursor-pointer"
-            />
-          </label>
-        )}
-        <FileIcon
-          entry={entry}
-          width={20}
-          height={20}
-          strokeWidth={1.8}
-          className={entry.is_dir ? 'text-primary shrink-0' : 'text-muted shrink-0'}
-        />
-        <span
-          className={`ml-3 flex-1 truncate text-[14px] ${
-            entry.is_dir ? 'font-bold' : ''
-          }`}
-        >
-          {showFullPath ? entry.path : entry.name}
-        </span>
-        <div className="flex flex-col items-end ml-2 shrink-0">
-          <span className="font-mono text-[11px] text-muted uppercase tracking-wider">
-            {entry.is_dir ? 'DIR' : formatSize(entry.size)}
-          </span>
-          <span
-            className="font-mono text-[10px] text-muted tracking-wider"
-            title={entry.modified}
-          >
-            {formatDate(entry.modified)}
-          </span>
-        </div>
-      </div>
+      </span>
     </>
+  )
+  const linkStyle = 'flex items-center gap-2 min-w-0 flex-1 self-stretch hover:text-primary'
+  return (
+    <div className={`grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_100px_140px_140px] items-center min-h-14 md:min-h-11 px-2 md:px-4 group ${isSelected ? 'bg-primary/10' : 'hover:bg-surface'}`}>
+      <div className="flex items-center min-w-0 self-stretch">
+        <label className="flex items-center justify-center cursor-pointer pr-2 md:pr-3 self-stretch">
+          <input
+            type="checkbox"
+            aria-label={`Select ${label}`}
+            checked={isSelected}
+            onChange={() => onToggleSelect(entry.path)}
+            className="w-4 h-4 accent-[var(--color-primary)] cursor-pointer"
+          />
+        </label>
+        {route ? (
+          <Link className={linkStyle} title={label} aria-label={label} to={`/${route}/${path}`}>{name}</Link>
+        ) : (
+          <a className={linkStyle} title={label} aria-label={label} href={download}>{name}</a>
+        )}
+      </div>
+      <span className="hidden md:block font-mono text-[12px] text-muted">
+        {entry.is_dir ? '--' : formatSize(entry.size)}
+      </span>
+      <span className="hidden md:block font-mono text-[12px] text-muted" title={entry.modified}>
+        {formatDate(entry.modified)}
+      </span>
+      <div className="flex items-center justify-end md:gap-1">
+        {route === 'edit' && (
+          <Link to={`/edit/${path}`} className={`hidden md:block ${action}`} title="Edit" aria-label={`Edit ${label}`}>
+            <EditPencil width={16} height={16} strokeWidth={2} />
+          </Link>
+        )}
+        {isExtractableArchive(entry) && (
+          <button onClick={() => onExtract(entry.path)} className={action} title="Extract here" aria-label={`Extract ${label}`}>
+            <Expand width={16} height={16} strokeWidth={2} />
+          </button>
+        )}
+        <button onClick={() => onShare(entry)} className={action} title="Share" aria-label={`Share ${label}`}>
+          <ShareAndroid width={16} height={16} strokeWidth={2} />
+        </button>
+        <a href={download} className={action} title={entry.is_dir ? 'Download as ZIP' : 'Download'}
+          aria-label={entry.is_dir ? `Download ${label} as ZIP` : `Download ${label}`}>
+          <Download width={16} height={16} strokeWidth={2} />
+        </a>
+        <button onClick={() => onDelete(entry.path)} className={action} title="Delete" aria-label={`Delete ${label}`}>
+          <Trash width={16} height={16} strokeWidth={2} />
+        </button>
+      </div>
+    </div>
   )
 })

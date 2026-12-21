@@ -1,79 +1,29 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { api } from '../api/client'
-import type { SearchHit, SearchParams } from '../lib/types'
+import type { SearchParams, SearchResponse } from '../lib/types'
 
-interface UseSearchResult {
-  results: SearchHit[]
-  total: number
-  loading: boolean
-  error: string | null
-  search: (params: SearchParams) => void
-  clear: () => void
-  isActive: boolean
-}
-
-export function useSearch(): UseSearchResult {
-  const [results, setResults] = useState<SearchHit[]>([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [isActive, setIsActive] = useState(false)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
-  const mountedRef = useRef(true)
+export function useSearch({ q, type, scope, path, offset }: SearchParams, version: number) {
+  const [page, setPage] = useState<{ key: string; data?: SearchResponse; error?: string }>()
+  const key = JSON.stringify([q, type, scope, path, offset])
 
   useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-      abortRef.current?.abort()
-    }
-  }, [])
-
-  const search = useCallback((params: SearchParams) => {
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-
-    if (!params.q || params.q.length < 2) {
-      setResults([])
-      setTotal(0)
-      setIsActive(false)
-      setError(null)
-      return
-    }
-
-    setIsActive(true)
-    setLoading(true)
-
-    debounceRef.current = setTimeout(async () => {
-      abortRef.current?.abort()
-      abortRef.current = new AbortController()
+    if (q.length < 2) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(async () => {
       try {
-        const resp = await api.search(params, abortRef.current.signal)
-        if (mountedRef.current) {
-          setResults(resp.results)
-          setTotal(resp.total)
-          setError(null)
-        }
-      } catch (e: unknown) {
-        if (e instanceof DOMException && e.name === 'AbortError') return
-        if (mountedRef.current) {
-          setError(e instanceof Error ? e.message : 'Search failed')
-        }
-      } finally {
-        if (mountedRef.current) setLoading(false)
+        const data = await api.search({ q, type, scope, path, offset, limit: 50 }, signal)
+        if (!signal.aborted) setPage({ key, data })
+      } catch (err) {
+        if (!signal.aborted) setPage({ key, error: err instanceof Error ? err.message : 'Search failed' })
       }
     }, 300)
-  }, [])
 
-  const clear = useCallback(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    setResults([])
-    setTotal(0)
-    setIsActive(false)
-    setError(null)
-    setLoading(false)
-  }, [])
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [key, q, type, scope, path, offset, version])
 
-  return { results, total, loading, error, search, clear, isActive }
+  return page?.key === key ? page : undefined
 }

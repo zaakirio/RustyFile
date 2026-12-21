@@ -69,7 +69,7 @@ export default function VideoControls({
   }, [videoRef, volume])
 
   return (
-    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-background/90 to-transparent pt-16 px-4 pb-4">
+    <div className="pointer-events-auto absolute inset-x-0 bottom-0 bg-gradient-to-t from-background/90 to-transparent pt-16 px-4 pb-4">
       {/* Scrubber bar */}
       <div
         ref={scrubberRef}

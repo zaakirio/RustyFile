@@ -1,67 +1,28 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { api } from '../api/client'
 import { encodeFsPath } from '../lib/paths'
-import { useFileEvents } from './useFileEvents'
 import type { DirListing } from '../lib/types'
 
-export function useFiles(path: string) {
-  const [listing, setListing] = useState<DirListing | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const mountedRef = useRef(true)
-
-  const fetchListing = useCallback(async (signal?: AbortSignal, silent = false) => {
-    if (!mountedRef.current) return
-    if (!silent) {
-      setLoading(true)
-      setError(null)
-    }
-    try {
-      const res = await api.get<DirListing>(`/api/fs/${encodeFsPath(path)}`, signal)
-      if (mountedRef.current) setListing(res)
-    } catch (e: unknown) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
-      if (mountedRef.current) {
-        const message = e instanceof Error ? e.message : 'Failed to load'
-        setError(message)
-      }
-    } finally {
-      if (mountedRef.current) setLoading(false)
-    }
-  }, [path])
+export function useFiles(path: string | null, offset: number, sort: string, version: number) {
+  const [page, setPage] = useState<{ url: string; listing?: DirListing; error?: string }>()
+  const [field, order] = sort.split(':')
+  const base = path ? `/api/entries/${encodeFsPath(path)}` : '/api/entries'
+  const url = path === null ? null : `${base}?limit=100&offset=${offset}&sort=${field}&order=${order}`
 
   useEffect(() => {
-    mountedRef.current = true
+    if (!url) return
     const controller = new AbortController()
-    fetchListing(controller.signal)
-    return () => {
-      controller.abort()
-      mountedRef.current = false
-    }
-  }, [fetchListing])
+    const { signal } = controller
+    api.get<DirListing>(url, signal)
+      .then((listing) => {
+        if (!Array.isArray(listing.items)) throw new Error('This path is not a folder')
+        if (!signal.aborted) setPage({ url, listing })
+      })
+      .catch((err) => {
+        if (!signal.aborted) setPage({ url, error: err instanceof Error ? err.message : 'Failed to load' })
+      })
+    return () => controller.abort()
+  }, [url, version])
 
-  // Live updates: silently re-fetch when the server reports a change in the
-  // currently-viewed directory (SSE), without flashing the loading state.
-  const silentRefresh = useCallback(() => {
-    void fetchListing(undefined, true)
-  }, [fetchListing])
-  useFileEvents(path, silentRefresh)
-
-  const deleteItem = useCallback(
-    async (itemPath: string) => {
-      await api.delete(`/api/fs/${encodeFsPath(itemPath)}`)
-      await fetchListing()
-    },
-    [fetchListing],
-  )
-
-  const createDir = useCallback(
-    async (dirPath: string) => {
-      await api.post(`/api/fs/${encodeFsPath(dirPath)}`, { type: 'directory' })
-      await fetchListing()
-    },
-    [fetchListing],
-  )
-
-  return { listing, loading, error, refresh: fetchListing, deleteItem, createDir }
+  return page?.url === url ? page : undefined
 }
