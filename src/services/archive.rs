@@ -384,7 +384,7 @@ fn extract_zip_into(archive_path: &Path, staging: &Path) -> Result<usize, AppErr
             continue;
         }
 
-        let Some(rel) = sanitize_entry_path(entry.name())? else {
+        let Some(rel) = sanitize_entry_path(&entry.name()?)? else {
             continue;
         };
 

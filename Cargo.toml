@@ -45,7 +45,7 @@ futures-util = "0.3.32"
 http-body-util = "0.1"
 rust-embed = { version = "8", features = ["compression"], optional = true }
 async-trait = "0.1.89"
-zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 flate2 = "1.1.9"
 tar = "0.4.46"
 

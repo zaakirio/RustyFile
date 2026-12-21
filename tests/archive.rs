@@ -13,7 +13,7 @@ fn open_zip(bytes: Vec<u8>) -> ZipArchive<Cursor<Vec<u8>>> {
 
 fn zip_entry_names(archive: &mut ZipArchive<Cursor<Vec<u8>>>) -> Vec<String> {
     (0..archive.len())
-        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
         .collect()
 }
 
