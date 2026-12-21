@@ -1,4 +1,4 @@
-FROM alpine:3.21
+FROM alpine:3.23
 ARG TARGETPLATFORM
 RUN apk add --no-cache ca-certificates ffmpeg \
     && adduser -D -u 1000 rustyfile \
@@ -11,10 +11,11 @@ ENV RUSTYFILE_HOST=0.0.0.0
 ENV RUSTYFILE_PORT=80
 ENV RUSTYFILE_ROOT=/data
 ENV RUSTYFILE_DATA_DIR=/config
+ENV RUSTYFILE_CACHE_DIR=/config/cache
 
 EXPOSE 80
 VOLUME ["/data", "/config"]
 
-HEALTHCHECK --interval=30s --timeout=3s CMD wget -q --spider http://localhost:80/api/health || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -q --spider http://127.0.0.1:80/api/health || exit 1
 
 ENTRYPOINT ["rustyfile"]

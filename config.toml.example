@@ -3,6 +3,8 @@
 # Environment variables prefixed with RUSTYFILE_ override these values.
 # CLI arguments override everything.
 
+[default]
+
 # Network settings
 host = "0.0.0.0"
 port = 8080
@@ -29,5 +31,5 @@ setup_timeout_minutes = 5
 # cors_origins = "https://example.com,https://app.example.com"
 
 # Trusted proxy IPs for X-Forwarded-For (comma-separated).
-# Empty = trust all (development default). Set to reverse proxy IPs in production.
+# Empty = trust all. The default is 127.0.0.1. Set to reverse proxy IPs in production.
 # trusted_proxies = "127.0.0.1,10.0.0.1"
