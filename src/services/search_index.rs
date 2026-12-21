@@ -413,34 +413,30 @@ impl SearchIndex for SearchIndexer {
 
             let mut next_param = 2u32;
 
-            // Content matches come from a subquery against FTS5, joined on
-            // path: INNER JOIN for content scope (FTS is the match), LEFT
-            // JOIN for both (name OR content). The count variant skips the
-            // snippet computation.
-            let (select_join, count_join, snippet_col) = if scope == SearchScope::Names {
-                (String::new(), String::new(), "NULL".to_string())
+            // Without materialization, SQLite can flatten the LEFT JOIN and
+            // rerun MATCH for every indexed path. Count without computing snippets.
+            let (select_cte, count_cte, join, snippet_col) = if scope == SearchScope::Names {
+                (String::new(), String::new(), "", "NULL")
             } else {
                 let fts_idx = next_param;
-                param_values.push(Box::new(fts_expr.clone().unwrap_or_default()));
+                param_values.push(Box::new(fts_expr.unwrap_or_default()));
                 next_param += 1;
-                let join_kind = if scope == SearchScope::Content {
-                    "JOIN"
+                let (materialize, join) = if scope == SearchScope::Content {
+                    ("", "JOIN s ON s.path = fi.path")
                 } else {
-                    "LEFT JOIN"
+                    ("MATERIALIZED", "LEFT JOIN s ON s.path = fi.path")
                 };
-                (
+                let matches = |columns: &str| {
                     format!(
-                        "{join_kind} (SELECT path, snippet(files_fts, 1, \
-                         '{SNIPPET_START}', '{SNIPPET_END}', '…', {SNIPPET_TOKENS}) AS snip, \
-                         rank FROM files_fts WHERE files_fts MATCH ?{fts_idx}) s \
-                         ON s.path = fi.path"
-                    ),
-                    format!(
-                        "{join_kind} (SELECT path FROM files_fts \
-                         WHERE files_fts MATCH ?{fts_idx}) s ON s.path = fi.path"
-                    ),
-                    "s.snip".to_string(),
-                )
+                        "WITH s AS {materialize} (SELECT {columns} FROM files_fts \
+                     WHERE files_fts MATCH ?{fts_idx})"
+                    )
+                };
+                let columns = format!(
+                    "path, snippet(files_fts, 1, '{SNIPPET_START}', '{SNIPPET_END}', \
+                     '…', {SNIPPET_TOKENS}) AS snip, rank"
+                );
+                (matches(&columns), matches("path"), join, "s.snip")
             };
 
             match scope {
@@ -519,8 +515,9 @@ impl SearchIndex for SearchIndexer {
                 conditions.join(" AND ")
             };
 
-            let count_sql =
-                format!("SELECT COUNT(*) FROM file_index fi {count_join} WHERE {where_clause}");
+            let count_sql = format!(
+                "{count_cte} SELECT COUNT(*) FROM file_index fi {join} WHERE {where_clause}"
+            );
 
             let params_refs: Vec<&dyn rusqlite::types::ToSql> =
                 param_values.iter().map(|p| p.as_ref()).collect();
@@ -551,9 +548,9 @@ impl SearchIndex for SearchIndexer {
             };
 
             let select_sql = format!(
-                "SELECT fi.path, fi.name, fi.is_dir, fi.size, fi.modified, \
+                "{select_cte} SELECT fi.path, fi.name, fi.is_dir, fi.size, fi.modified, \
                         fi.mime_type, fi.extension, {snippet_col} \
-                 FROM file_index fi {select_join} \
+                 FROM file_index fi {join} \
                  WHERE {where_clause} \
                  ORDER BY {order_clause}, fi.path \
                  LIMIT ?{limit_param_idx} OFFSET ?{offset_param_idx}"
