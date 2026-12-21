@@ -13,6 +13,7 @@ use axum::http::{header, Request, Response, StatusCode};
 use axum::middleware;
 use axum::routing::post;
 use axum::{Form, Json, Router};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -181,7 +182,7 @@ pub(crate) async fn stream_zip_response(
         )
         .header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
-        .body(Body::from_stream(stream))?)
+        .body(Body::from_stream(stream.fuse()))?)
 }
 
 /// `POST /api/archive/download` — body is either JSON `{"paths": [...]}` or

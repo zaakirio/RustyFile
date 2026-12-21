@@ -23,7 +23,10 @@ use axum::routing::get;
 use axum::{middleware as axum_mw, Router};
 use tower::timeout::TimeoutLayer;
 use tower::ServiceBuilder;
-use tower_http::compression::CompressionLayer;
+use tower_http::compression::{
+    predicate::{DefaultPredicate, NotForContentType, Predicate},
+    CompressionLayer,
+};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
@@ -102,6 +105,7 @@ pub fn build_router(state: AppState) -> Router {
                 middleware::rate_limit::api_rate_limit,
             )),
         )
+        .nest("/entries", files::routes(state.clone()))
         .nest("/fs", files::routes(state.clone()))
         .nest("/shares", shares::routes(state.clone()))
         // Axum nest doesn't match trailing slash.
@@ -224,18 +228,21 @@ pub fn build_router(state: AppState) -> Router {
         .fallback(crate::frontend::static_handler)
         .layer(default_timeout);
 
-    let app = standard_routes
-        .merge(slow_routes)
-        .merge(event_routes)
-        .layer(axum_mw::from_fn_with_state(
-            state.clone(),
-            middleware::csrf::verify_origin,
-        ))
-        .layer(trace_layer)
-        .layer(CompressionLayer::new())
-        .layer(cors)
-        .layer(DefaultBodyLimit::max(max_upload))
-        .with_state(state);
+    let app =
+        standard_routes
+            .merge(slow_routes)
+            .merge(event_routes)
+            .layer(axum_mw::from_fn_with_state(
+                state.clone(),
+                middleware::csrf::verify_origin,
+            ))
+            .layer(trace_layer)
+            .layer(CompressionLayer::new().compress_when(
+                DefaultPredicate::new().and(NotForContentType::new("application/zip")),
+            ))
+            .layer(cors)
+            .layer(DefaultBodyLimit::max(max_upload))
+            .with_state(state);
 
     security_headers(app)
 }
@@ -254,6 +261,7 @@ fn build_cors_layer(origins_config: &str) -> CorsLayer {
         .allow_headers([
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
+            header::IF_MATCH,
             header::RANGE,
             header::ACCEPT,
             header::HeaderName::from_static("upload-offset"),

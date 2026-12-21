@@ -57,11 +57,6 @@ async fn main() -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&tus_upload_dir).await?;
     tracing::info!(root = %config.root, data_dir = %config.data_dir, cache_dir = %config.cache_dir, "Directories ensured");
 
-    let cleanup_root = config.root.clone();
-    tokio::spawn(async move {
-        cleanup_orphan_temp_files(&cleanup_root).await;
-    });
-
     let pool = db::create_pool(&config)?;
     db::run_migrations(&pool).await?;
 
@@ -165,7 +160,9 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Arc::new(config);
 
+    let shutdown_token = CancellationToken::new();
     let state = AppState {
+        shutdown: shutdown_token.clone(),
         db: pool,
         config: config.clone(),
         setup_guard,
@@ -183,9 +180,6 @@ async fn main() -> anyhow::Result<()> {
         blocked_extensions,
         fs_events,
     };
-
-    // ── Graceful shutdown token ───────────────────────────────────────────────
-    let shutdown_token = CancellationToken::new();
 
     // Full reindex at startup (the interval's first tick fires immediately),
     // then periodically as a safety net for missed watcher events.
@@ -281,34 +275,6 @@ fn init_logging(config: &AppConfig) {
         _ => {
             tracing_subscriber::fmt().with_env_filter(env_filter).init();
         }
-    }
-}
-
-async fn cleanup_orphan_temp_files(root: &str) {
-    use tokio::fs;
-    let root = std::path::Path::new(root);
-    let mut stack = vec![root.to_path_buf()];
-    let mut count = 0u32;
-
-    while let Some(dir) = stack.pop() {
-        let Ok(mut entries) = fs::read_dir(&dir).await else {
-            continue;
-        };
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str.starts_with(".rustyfile_tmp_") {
-                let _ = fs::remove_file(entry.path()).await;
-                count += 1;
-            } else if let Ok(ft) = entry.file_type().await {
-                if ft.is_dir() {
-                    stack.push(entry.path());
-                }
-            }
-        }
-    }
-    if count > 0 {
-        tracing::info!(count, "Cleaned up orphaned temp files");
     }
 }
 

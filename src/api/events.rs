@@ -8,7 +8,7 @@ use axum::middleware;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use axum::Router;
-use futures_util::stream::Stream;
+use futures_util::stream::{Stream, StreamExt};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::api::middleware::auth::require_auth;
@@ -52,7 +52,8 @@ async fn stream_events(
         }
     });
 
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(KEEP_ALIVE_SECS)))
+    Sse::new(stream.take_until(state.shutdown.cancelled_owned()).fuse())
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(KEEP_ALIVE_SECS)))
 }
 
 pub fn routes(state: AppState) -> Router<AppState> {

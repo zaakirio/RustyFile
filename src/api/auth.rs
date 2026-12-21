@@ -14,6 +14,8 @@ use crate::state::AppState;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub(crate) struct Claims {
+    #[serde(default)]
+    pub jti: String,
     pub sub: i64,
     pub role: String,
     pub exp: u64,
@@ -32,6 +34,7 @@ pub(crate) fn create_token(
     let exp = now + expiry_hours * 3600;
 
     let claims = Claims {
+        jti: uuid::Uuid::new_v4().to_string(),
         sub: user_id,
         role: role.to_string(),
         exp,

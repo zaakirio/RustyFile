@@ -148,17 +148,15 @@ fn zip_dir_recursive<W: Write + std::io::Seek>(
     depth: usize,
 ) -> Result<(), AppError> {
     if depth >= MAX_WALK_DEPTH {
-        tracing::warn!(
-            "Skipping {}: max walk depth ({MAX_WALK_DEPTH}) reached",
-            dir.display()
-        );
-        return Ok(());
+        return Err(AppError::BadRequest(format!(
+            "Archive exceeds maximum depth of {MAX_WALK_DEPTH}"
+        )));
     }
 
     zip.add_directory(format!("{prefix}/"), SimpleFileOptions::default())?;
 
     let read_dir = std::fs::read_dir(dir).map_err(AppError::Io)?;
-    let mut entries: Vec<_> = read_dir.filter_map(|e| e.ok()).collect();
+    let mut entries: Vec<_> = read_dir.collect::<std::io::Result<_>>()?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
 
     for entry in entries {
@@ -167,13 +165,7 @@ fn zip_dir_recursive<W: Write + std::io::Seek>(
         // file_type() never follows symlinks; skip them entirely so symlink
         // cycles cannot recurse forever and out-of-root targets never leak
         // into the archive (house rule, see search indexer).
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(e) => {
-                tracing::warn!("Skipping {}: {e}", path.display());
-                continue;
-            }
-        };
+        let file_type = entry.file_type()?;
         if file_type.is_symlink() {
             continue;
         }
@@ -184,7 +176,7 @@ fn zip_dir_recursive<W: Write + std::io::Seek>(
         if file_type.is_dir() {
             zip_dir_recursive(zip, &path, &entry_name, depth + 1)?;
         } else {
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let size = entry.metadata()?.len();
             zip_file(zip, &path, &entry_name, size)?;
         }
     }

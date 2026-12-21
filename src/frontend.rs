@@ -22,11 +22,12 @@ mod embedded {
         match Assets::get(path) {
             Some(file) => serve_file(path, file.data),
             None => {
-                // Only treat the path as a missing static asset when the last
-                // segment carries a file extension (e.g. `app.js`).  Paths
-                // whose last segment has no extension—including those that
-                // contain dots in earlier segments like `/browse/v1.2/detail`
-                // —are SPA routes and should fall back to `index.html`.
+                if matches!(
+                    path.split('/').next(),
+                    Some("edit" | "play" | "preview" | "browse")
+                ) {
+                    return serve_index();
+                }
                 if std::path::Path::new(path).extension().is_some() {
                     StatusCode::NOT_FOUND.into_response()
                 } else {

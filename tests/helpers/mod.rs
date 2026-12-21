@@ -121,6 +121,7 @@ impl TestApp {
         let db_for_test = pool.clone();
 
         let state = AppState {
+            shutdown: tokio_util::sync::CancellationToken::new(),
             db: pool,
             config,
             setup_guard,

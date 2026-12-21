@@ -21,6 +21,7 @@ pub trait VideoTranscoder: Send + Sync {
 pub struct HlsTranscoder {
     segment_dir: Arc<PathBuf>,
     semaphore: Arc<Semaphore>,
+    segment_locks: moka::future::Cache<PathBuf, Arc<tokio::sync::Mutex<()>>>,
     segment_duration: u32,
 }
 
@@ -28,6 +29,7 @@ impl HlsTranscoder {
     pub fn new(segment_dir: PathBuf, max_concurrent: usize, segment_duration: u32) -> Self {
         Self {
             segment_dir: Arc::new(segment_dir),
+            segment_locks: moka::future::Cache::new(1024),
             semaphore: Arc::new(Semaphore::new(max_concurrent)),
             segment_duration,
         }
@@ -138,6 +140,11 @@ impl VideoTranscoder for HlsTranscoder {
             return Ok(segment_path);
         }
 
+        let lock = self
+            .segment_locks
+            .get_with(segment_path.clone(), async { Arc::default() })
+            .await;
+        let _writer = lock.lock().await;
         let _permit = self
             .semaphore
             .acquire()
@@ -155,7 +162,11 @@ impl VideoTranscoder for HlsTranscoder {
 
         let start_time = segment_index as f64 * self.segment_duration as f64;
 
+        // ffmpeg writes its output incrementally. Readers must only see a complete segment.
+        let staged =
+            tempfile::NamedTempFile::new_in(&key_dir).map_err(|_| TranscodeError::IoError)?;
         let output = tokio::process::Command::new("ffmpeg")
+            .kill_on_drop(true)
             .args(["-y", "-ss", &format!("{start_time}"), "-i"])
             .arg(source)
             .args([
@@ -176,7 +187,7 @@ impl VideoTranscoder for HlsTranscoder {
                 "-vsync",
                 "cfr",
             ])
-            .arg(&segment_path)
+            .arg(staged.path())
             .output()
             .await
             .map_err(|e| {
@@ -192,10 +203,22 @@ impl VideoTranscoder for HlsTranscoder {
                 "ffmpeg transcode failed: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            let _ = tokio::fs::remove_file(&segment_path).await;
+
             return Err(TranscodeError::TranscodeFailed);
         }
 
+        if staged
+            .as_file()
+            .metadata()
+            .map_err(|_| TranscodeError::IoError)?
+            .len()
+            == 0
+        {
+            return Err(TranscodeError::TranscodeFailed);
+        }
+        staged
+            .persist(&segment_path)
+            .map_err(|_| TranscodeError::IoError)?;
         Ok(segment_path)
     }
 }

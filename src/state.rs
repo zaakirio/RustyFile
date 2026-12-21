@@ -62,6 +62,7 @@ pub async fn rate_limiter_maintenance(
 
 #[derive(Clone)]
 pub struct AppState {
+    pub shutdown: tokio_util::sync::CancellationToken,
     pub db: Pool,
     pub config: Arc<AppConfig>,
     pub setup_guard: Arc<SetupGuard>,
