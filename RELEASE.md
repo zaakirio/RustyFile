@@ -1,4 +1,4 @@
-# RustyFile 0.2.0
+# RustyFile 0.2.1
 
 Back up your files and state directory before upgrading.
 Startup migrates the database from schema 3 to 5 and rebuilds the search index.
@@ -17,7 +17,7 @@ Keep the state directory private because the index contains searchable text.
 
 ## Installation
 
-Use the versioned Linux archive and verify its SHA-256 checksum, or run `ghcr.io/zaakirio/rustyfile:0.2.0`.
+Use the versioned Linux archive and verify its SHA-256 checksum, or run `ghcr.io/zaakirio/rustyfile:0.2.1`.
 The container needs write access to `/data` and `/config` as UID 1000.
 Use HTTPS for the default secure session cookie.
 See the [installation guide](https://rustyfile.io/getting-started/installation/).

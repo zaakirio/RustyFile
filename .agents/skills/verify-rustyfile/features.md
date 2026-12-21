@@ -12,7 +12,7 @@
 | Live updates | `cargo test --locked --test events --test search_test` | Linux real filesystem changes propagate without a read loop |
 | File and session API | `cargo test --locked --test storage_regression --test release_regression` | Concurrent writes, conditional downloads, same-second refresh and upload conflicts preserve data |
 | Published binary | Verify the release archive checksum and version from README, then pass the extracted binary to the driver | Record tag, SHA, asset digest and matching version alongside the same user actions |
-| Container | `scripts/container-smoke.sh ghcr.io/zaakirio/rustyfile:0.2.0` | Docker required. Record image digest, healthy startup on separate empty mounts and embedded client asset reference |
+| Container | `scripts/container-smoke.sh ghcr.io/zaakirio/rustyfile:0.2.1` | Docker required. Record image digest, healthy startup on separate empty mounts and embedded client asset reference |
 
 Use the same viewport, theme, seed and state before and after a visual change.
 Physical touch devices and a deployed server require separate checks.

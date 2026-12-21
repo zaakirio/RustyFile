@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/zaakirio/RustyFile/v0.2.0/assets/banner.png" alt="RustyFile" width="500" />
+  <img src="https://raw.githubusercontent.com/zaakirio/RustyFile/v0.2.1/assets/banner.png" alt="RustyFile" width="500" />
 </p>
 
 <p align="center">Browse, edit and share files on your own server.</p>
 
 <p align="center">
   <a href="https://rustyfile.io/">Documentation</a> ·
-  <a href="https://github.com/zaakirio/RustyFile/releases/tag/v0.2.0">Release v0.2.0</a> ·
+  <a href="https://github.com/zaakirio/RustyFile/releases/tag/v0.2.1">Release v0.2.1</a> ·
   <a href="https://github.com/zaakirio/RustyFile/actions/workflows/ci.yml">CI</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
@@ -24,13 +24,13 @@ If setup expires, restart RustyFile.
 
 ### Linux binary
 
-The [release](https://github.com/zaakirio/RustyFile/releases/tag/v0.2.0) includes Linux builds for AMD64 and ARM64.
+The [release](https://github.com/zaakirio/RustyFile/releases/tag/v0.2.1) includes Linux builds for AMD64 and ARM64.
 Use `arch=arm64` on 64-bit ARM machines.
 
 ```bash
 (
 set -e
-version=0.2.0
+version=0.2.1
 arch=amd64
 archive="rustyfile-${version}-linux-${arch}"
 url="https://github.com/zaakirio/RustyFile/releases/download/v${version}"
@@ -54,7 +54,7 @@ docker run -d --name rustyfile --restart unless-stopped \
   -v "$PWD/files:/data" \
   -v rustyfile_state:/config \
   -e RUSTYFILE_SECURE_COOKIE=false \
-  ghcr.io/zaakirio/rustyfile:0.2.0
+  ghcr.io/zaakirio/rustyfile:0.2.1
 ```
 
 The image runs as UID 1000.
@@ -67,7 +67,7 @@ It holds the database and the default cache at `/config/cache`.
 | Task | Behaviour and limits |
 |---|---|
 | Browse | Sort by name, size, date or type. Folders appear first. The browser requests 100 entries per page and listens for changes. |
-| Search | Press Ctrl+F or Cmd+F and enter at least two characters. Search names, contents or both in the current folder and its descendants. Content indexing covers [supported text types](https://github.com/zaakirio/RustyFile/blob/v0.2.0/src/services/search_index.rs) up to 1 MiB. |
+| Search | Press Ctrl+F or Cmd+F and enter at least two characters. Search names, contents or both in the current folder and its descendants. Content indexing covers [supported text types](https://github.com/zaakirio/RustyFile/blob/v0.2.1/src/services/search_index.rs) up to 1 MiB. |
 | Edit | Open UTF-8 text up to 5 MiB. Use Ctrl+S or Cmd+S to save. If someone changed the file, copy your draft before reloading and merging the edits. Blocked extensions also apply to saves. |
 | Upload | Drop files or use Upload. Pause and resume in the current browser session. Each upload keeps its original destination. If that name already exists, choose another name and retry. |
 | Share | Create a download link to a file or folder, or an upload-only drop link to a folder. Set a password or expiry if needed. Revoke links under Shares. Drop uploads add a numeric suffix on name conflicts. |
@@ -80,7 +80,7 @@ Deleting a symbolic link removes the link and leaves its target intact.
 ## Configuration and deployment
 
 Command-line flags take priority over `RUSTYFILE_*` environment variables, then `config.toml` in the working directory, then built-in defaults.
-See [config.toml.example](https://github.com/zaakirio/RustyFile/blob/v0.2.0/config.toml.example) and run `rustyfile --help` for all options.
+See [config.toml.example](https://github.com/zaakirio/RustyFile/blob/v0.2.1/config.toml.example) and run `rustyfile --help` for all options.
 
 ```toml
 [default]
@@ -100,7 +100,7 @@ cache_dir = "/var/lib/rustyfile/cache"
 | `RUSTYFILE_MAX_UPLOAD_BYTES` | `52428800` | Maximum TUS file size and request body limit, 50 MiB |
 | `RUSTYFILE_TUS_EXPIRY_HOURS` | `24` | Lifetime of incomplete uploads |
 | `RUSTYFILE_MAX_LISTING_ITEMS` | `10000` | Maximum entries per directory page |
-| `RUSTYFILE_BLOCKED_UPLOAD_EXTENSIONS` | [Default list](https://github.com/zaakirio/RustyFile/blob/v0.2.0/src/config.rs) | Comma-separated extensions including the dot |
+| `RUSTYFILE_BLOCKED_UPLOAD_EXTENSIONS` | [Default list](https://github.com/zaakirio/RustyFile/blob/v0.2.1/src/config.rs) | Comma-separated extensions including the dot |
 | `RUSTYFILE_SECURE_COOKIE` | `true` | Require HTTPS for the session cookie |
 | `RUSTYFILE_TRUSTED_PROXIES` | `127.0.0.1` | Proxy IPs trusted to supply forwarding headers |
 | `RUSTYFILE_CORS_ORIGINS` | `same-origin` | Allowed origins |
@@ -169,4 +169,4 @@ Direct download URLs also accept the short-lived token in the `t` query paramete
 
 ## Development
 
-See [CONTRIBUTING.md](https://github.com/zaakirio/RustyFile/blob/v0.2.0/CONTRIBUTING.md) to build from source, run the tests or submit a change.
+See [CONTRIBUTING.md](https://github.com/zaakirio/RustyFile/blob/v0.2.1/CONTRIBUTING.md) to build from source, run the tests or submit a change.
