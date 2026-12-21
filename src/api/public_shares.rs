@@ -137,7 +137,7 @@ fn authorize(
         return verify_password(share, &password);
     }
 
-    if let Some(token) = download_token {
+    if let Some(token) = download_token.or_else(|| headers.get("x-share-token")?.to_str().ok()) {
         let issued_for = validate_download_token(token, &state.jwt_secret)?;
         if issued_for == share.token {
             return Ok(());
@@ -181,20 +181,16 @@ async fn metadata(
         .unwrap_or_else(|| "root".into());
 
     if share.has_password() {
-        match password_header(&state, &headers)? {
-            // Wrong password is a hard 401 so clients can distinguish it
-            // from "no password given yet".
-            Some(password) => verify_password(&share, &password)?,
-            None => {
-                return Ok(Json(ShareMetadata {
-                    name,
-                    has_password: true,
-                    kind: None,
-                    is_dir: None,
-                    size: None,
-                }))
-            }
+        if !headers.contains_key("x-share-password") && !headers.contains_key("x-share-token") {
+            return Ok(Json(ShareMetadata {
+                name,
+                has_password: true,
+                kind: None,
+                is_dir: None,
+                size: None,
+            }));
         }
+        authorize(&state, &share, &headers, None)?;
     }
 
     let fs_meta = tokio::fs::metadata(&resolved)

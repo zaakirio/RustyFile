@@ -37,6 +37,7 @@ export default function SharePage() {
   const { token = '' } = useParams()
 
   const [meta, setMeta] = useState<PublicShareMeta | null>(null)
+  const [loadError, setLoadError] = useState(false)
   const [notFound, setNotFound] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -56,11 +57,12 @@ export default function SharePage() {
   const nextId = useRef(0)
 
   const fetchMeta = useCallback(
-    async (pw?: string) => {
+    async (accessToken?: string) => {
       try {
-        const res = await getPublicShareMeta(token, pw)
+        const res = await getPublicShareMeta(token, accessToken)
         setMeta(res)
         setNotFound(false)
+        setLoadError(false)
         return res
       } catch (err) {
         if (err instanceof ApiClientError && err.status === 404) {
@@ -68,7 +70,7 @@ export default function SharePage() {
         } else if (err instanceof ApiClientError && err.status === 401) {
           throw err
         } else {
-          setNotFound(true)
+          setLoadError(true)
         }
         return null
       }
@@ -79,7 +81,7 @@ export default function SharePage() {
   useEffect(() => {
     setLoading(true)
     fetchMeta()
-      .catch(() => setNotFound(true))
+      .catch(() => setLoadError(true))
       .finally(() => setLoading(false))
   }, [fetchMeta])
 
@@ -90,10 +92,8 @@ export default function SharePage() {
       setPasswordError(null)
       setUnlocking(true)
       try {
-        // Verify first (clean 401 on a wrong password), then re-fetch the
-        // full metadata with the now-known-good password.
-        await verifySharePassword(token, password)
-        await fetchMeta(password)
+        const accessToken = await verifySharePassword(token, password)
+        if (!await fetchMeta(accessToken)) return
         setUnlockedPassword(password)
       } catch (err) {
         setPasswordError(
@@ -133,13 +133,14 @@ export default function SharePage() {
           { id, name: file.name, progress: 0, status: 'uploading' },
         ])
 
-        uploadToShare(token, file, {
-          password: unlockedPassword ?? undefined,
+        const access = unlockedPassword ? verifySharePassword(token, unlockedPassword) : Promise.resolve(undefined)
+        access.then(accessToken => uploadToShare(token, file, {
+          accessToken,
           onProgress: (percent) =>
             setItems((prev) =>
               prev.map((it) => (it.id === id ? { ...it, progress: percent } : it)),
             ),
-        })
+        }))
           .then((saved) =>
             setItems((prev) =>
               prev.map((it) =>
@@ -200,6 +201,8 @@ export default function SharePage() {
       </p>,
     )
   }
+
+  if (loadError) return shell(<p role="alert">Could not load this link. Reload to try again.</p>)
 
   if (notFound || !meta) {
     return shell(

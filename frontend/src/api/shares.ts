@@ -31,10 +31,10 @@ export function shareUrl(token: string): string {
 async function publicRequest<T>(
   method: string,
   path: string,
-  opts: { password?: string; body?: unknown } = {},
+  opts: { accessToken?: string; body?: unknown } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {}
-  if (opts.password) headers['X-Share-Password'] = opts.password
+  if (opts.accessToken) headers['X-Share-Token'] = opts.accessToken
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
 
   const res = await fetch(path, {
@@ -52,17 +52,17 @@ async function publicRequest<T>(
 }
 
 /**
- * Fetches share metadata; pass the password (if known) to unlock the full
+ * Fetches share metadata; pass the verified token (if available) to unlock the full
  * metadata of a protected share.
  */
 export function getPublicShareMeta(
   token: string,
-  password?: string,
+  accessToken?: string,
 ): Promise<PublicShareMeta> {
   return publicRequest<PublicShareMeta>(
     'GET',
     `/api/public/shares/${encodeURIComponent(token)}`,
-    { password },
+    { accessToken },
   )
 }
 
@@ -99,12 +99,12 @@ export interface DroppedFile {
 export function uploadToShare(
   token: string,
   file: File,
-  opts: { password?: string; onProgress?: (percent: number) => void } = {},
+  opts: { accessToken?: string; onProgress?: (percent: number) => void } = {},
 ): Promise<DroppedFile[]> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `/api/public/shares/${encodeURIComponent(token)}/upload`)
-    if (opts.password) xhr.setRequestHeader('X-Share-Password', opts.password)
+    if (opts.accessToken) xhr.setRequestHeader('X-Share-Token', opts.accessToken)
 
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && opts.onProgress) {
