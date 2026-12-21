@@ -164,7 +164,8 @@ Use `GET /api/shares` to list links and `DELETE /api/shares/{token}` to revoke o
 Recipients open `/share/{token}` without an account.
 The public API uses `GET /api/public/shares/{token}` for metadata, `POST /verify` to check a password, `GET /download` for files or folder ZIPs and `POST /upload` for multipart drops.
 Append these operation paths to the metadata URL.
-For protected links, send the password as JSON to the verification endpoint and pass its short-lived `download_token` in the `t` query parameter for subsequent requests.
+For protected links, send the password as JSON to the verification endpoint and pass its short-lived `download_token` in the `X-Share-Token` header for subsequent requests.
+Direct download URLs also accept the short-lived token in the `t` query parameter.
 
 ## Development
 
