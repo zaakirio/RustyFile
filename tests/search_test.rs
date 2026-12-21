@@ -339,3 +339,111 @@ async fn search_filters_by_directory_type() {
     let results = body["results"].as_array().unwrap();
     assert!(results.iter().all(|r| r["is_dir"].as_bool().unwrap()));
 }
+
+async fn content_paths(app: &TestApp, token: &str, term: &str) -> Vec<String> {
+    let body: serde_json::Value = app
+        .client
+        .get(app.url("/api/fs/search"))
+        .query(&[("scope", "content"), ("q", term)])
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["path"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn populated_directory_import_is_searchable_without_a_manual_rescan() {
+    let app = TestApp::spawn().await;
+    let token = app.create_admin().await;
+    let outside = tempfile::tempdir().unwrap();
+    let folder = outside.path().join("books");
+    std::fs::create_dir_all(folder.join("deep")).unwrap();
+    std::fs::write(folder.join("deep/notes.md"), b"platypus").unwrap();
+    std::fs::rename(folder, app.root_dir.path().join("books")).unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while content_paths(&app, &token, "platypus").await != ["books/deep/notes.md"] {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    })
+    .await
+    .expect("imported descendants missing from the index");
+}
+
+#[tokio::test]
+async fn rename_and_remove_only_the_exact_unicode_subtree() {
+    let app = TestApp::spawn().await;
+    let token = app.create_admin().await;
+    app.write_file("été%_/deep/note.md", b"axolotl");
+    app.write_file("été2/deep/note.md", b"axolotl");
+    app.reindex().await;
+    let root = app.root_dir.path();
+    std::fs::rename(root.join("été%_"), root.join("雪%_")).unwrap();
+    app.search_indexer
+        .rename_prefix("été%_", "雪%_")
+        .await
+        .unwrap();
+    assert_eq!(
+        content_paths(&app, &token, "axolotl").await,
+        ["été2/deep/note.md", "雪%_/deep/note.md"]
+    );
+
+    std::fs::remove_dir_all(root.join("雪%_")).unwrap();
+    app.search_indexer.remove_prefix("雪%_").await.unwrap();
+    assert_eq!(
+        content_paths(&app, &token, "axolotl").await,
+        ["été2/deep/note.md"]
+    );
+}
+
+#[tokio::test]
+async fn equal_names_and_ranks_use_path_order_across_pages() {
+    let app = TestApp::spawn().await;
+    let token = app.create_admin().await;
+    for dir in ["c", "b", "a"] {
+        app.write_file(&format!("{dir}/quokka.txt"), b"quokka");
+        app.search_indexer
+            .upsert(&format!("{dir}/quokka.txt"))
+            .await
+            .unwrap();
+    }
+    for scope in ["names", "both", "content"] {
+        let mut paths = Vec::new();
+        for offset in [0, 2] {
+            let body: serde_json::Value = app
+                .client
+                .get(app.url(&format!(
+                    "/api/fs/search?q=quokka&scope={scope}&limit=2&offset={offset}"
+                )))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(body["total"], 3);
+            paths.extend(
+                body["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|hit| hit["path"].as_str().unwrap().to_owned()),
+            );
+        }
+        assert_eq!(paths, ["a/quokka.txt", "b/quokka.txt", "c/quokka.txt"]);
+    }
+}

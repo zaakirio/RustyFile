@@ -3,12 +3,12 @@
 
 use std::collections::HashSet;
 
-use notify::RecursiveMode;
+use notify::event::{AccessKind, AccessMode};
+use notify::{EventKind, RecursiveMode};
 use notify_debouncer_full::new_debouncer;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::services::search_index::SearchIndex;
 use crate::state::AppState;
 
 /// Capacity of the broadcast channel feeding SSE subscribers. Slow or
@@ -71,31 +71,55 @@ pub fn spawn(state: &AppState, shutdown: CancellationToken) {
         loop {
             tokio::select! {
                 msg = rx.recv() => {
-                    let Some(Ok(events)) = msg else { break };
-                    // Root-relative parent dirs changed in this batch,
-                    // deduplicated so bursts produce one event per dir.
-                    let mut changed_dirs: HashSet<String> = HashSet::new();
+                    let events = match msg {
+                        None => break,
+                        Some(Ok(events)) => events,
+                        Some(Err(errors)) => {
+                            tracing::warn!(?errors, "Filesystem watcher error");
+                            continue;
+                        }
+                    };
+                    let mut paths = HashSet::new();
+                    let mut changed_dirs = HashSet::new();
                     for event in events {
-                        for path in &event.paths {
-                            if let Some(parent) = path.parent() {
-                                let key = parent.to_string_lossy().to_string();
-                                dir_cache.invalidate(&key).await;
-                                if let Ok(rel_parent) = parent.strip_prefix(&*watch_root) {
-                                    changed_dirs.insert(event_path(rel_parent));
-                                }
-                            }
-                            if let Ok(rel) = path.strip_prefix(&*watch_root) {
-                                let rel_str = rel.to_string_lossy().to_string();
-                                if path.exists() {
-                                    let _ = search_indexer.upsert(&rel_str).await;
-                                } else {
-                                    let _ = search_indexer.remove(&rel_str).await;
-                                }
+                        if event.need_rescan() {
+                            paths.insert(std::path::PathBuf::new());
+                            changed_dirs.insert(String::new());
+                            continue;
+                        }
+                        // Reading content for FTS emits another Open event on Linux.
+                        // Reacting to that event would keep rewriting the same rows.
+                        if let EventKind::Access(kind) = event.kind {
+                            if kind != AccessKind::Close(AccessMode::Write) {
+                                continue;
                             }
                         }
+                        for path in &event.paths {
+                            let Ok(rel) = path.strip_prefix(&*watch_root) else { continue };
+                            let Some(parent) = rel.parent() else { continue };
+                            changed_dirs.insert(event_path(parent));
+                            paths.insert(rel.to_path_buf());
+                        }
+                    }
+                    if paths.is_empty() {
+                        continue;
+                    }
+                    // One scan of the shallowest changed ancestors also picks up
+                    // files written before a new directory was watched.
+                    let roots = paths.iter().filter(|path| {
+                        !path.ancestors().skip(1).any(|p| paths.contains(p))
+                    }).cloned().collect();
+                    match search_indexer.reconcile(roots).await {
+                        Ok(dirs) => changed_dirs.extend(dirs),
+                        Err(error) => tracing::error!(%error, "Could not reconcile changed files"),
                     }
                     for dir in changed_dirs {
-                        // Errors just mean no SSE subscribers are connected.
+                        let key = if dir.is_empty() {
+                            watch_root.as_path().to_path_buf()
+                        } else {
+                            watch_root.join(&dir)
+                        };
+                        dir_cache.invalidate(&key.to_string_lossy()).await;
                         let _ = fs_events.send(FsEvent::DirChanged { path: dir });
                     }
                 }
