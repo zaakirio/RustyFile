@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="RustyFile" width="500" />
+  <img src="https://raw.githubusercontent.com/zaakirio/RustyFile/v0.2.0/assets/banner.png" alt="RustyFile" width="500" />
 </p>
 
 <p align="center">Browse, edit and share files on your own server.</p>
