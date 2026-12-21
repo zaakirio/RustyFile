@@ -125,3 +125,42 @@ async fn reload_file_routes() {
         );
     }
 }
+
+#[tokio::test]
+async fn same_second_replacements_refresh_segments_and_thumbnails() {
+    use rustyfile::services::{transcoder::HlsTranscoder, VideoTranscoder};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let app = TestApp::spawn().await;
+    let token = app.create_admin().await;
+    let root = app.root_dir.path();
+    let source = root.join("image.png");
+    let worker = HlsTranscoder::new(root.join("segments"), 1, 5);
+    let mut keys = Vec::new();
+    let mut images = Vec::new();
+    for (millis, color) in [(100, [255u8, 0, 0]), (700, [0, 0, 255])] {
+        image::RgbImage::from_pixel(32, 32, image::Rgb(color))
+            .save(&source)
+            .unwrap();
+        std::fs::File::open(&source)
+            .unwrap()
+            .set_modified(
+                UNIX_EPOCH + Duration::from_secs(1700000000) + Duration::from_millis(millis),
+            )
+            .unwrap();
+        keys.push(worker.source_key(&source).unwrap());
+        let response = app
+            .client
+            .get(app.url("/api/thumbs/image.png"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let policy = response.headers()["cache-control"].clone();
+        images.push((response.bytes().await.unwrap(), policy));
+    }
+    assert_ne!(keys[0], keys[1]);
+    assert!(images[0].0 != images[1].0);
+    assert_eq!(images[0].1, "private, no-cache");
+}
