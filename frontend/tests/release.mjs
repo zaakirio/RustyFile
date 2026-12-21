@@ -51,6 +51,25 @@ async function login(page, setup) {
   await page.locator('main').getByText('Notes', { exact: true }).filter({ visible: true }).waitFor()
 }
 
+async function checkTabs(page) {
+  const tabs = []
+  try {
+    for (let i = 0; i < 2; i++) {
+      const tab = await page.context().newPage()
+      tabs.push(tab)
+      tab.setDefaultTimeout(6000)
+      await tab.goto('/browse', { waitUntil: 'domcontentloaded' })
+      await link(tab, 'Notes').waitFor()
+    }
+    const status = await page.evaluate(async () =>
+      (await fetch('/api/health', { signal: AbortSignal.timeout(3000) })).status)
+    assert.equal(status, 200)
+    console.log('PASS three open file browsers still allow requests')
+  } finally {
+    await Promise.all(tabs.map(tab => tab.close()))
+  }
+}
+
 async function checkZip(page) {
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -248,8 +267,10 @@ try {
     await delay(100)
   }
   browser = await chromium.launch({ executablePath: process.env.CHROME })
-  const page = await browser.newPage({ baseURL })
+  const context = await browser.newContext({ baseURL })
+  const page = await context.newPage()
   await login(page, true)
+  await checkTabs(page)
   await checkZip(page)
   await checkDeletion(page)
   await checkShare(page, browser)
