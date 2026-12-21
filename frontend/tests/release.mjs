@@ -228,6 +228,17 @@ async function checkEditor(page) {
   assert.equal(read('slow.txt'), 'external')
   assert.equal(await editor.innerText(), 'draft')
   console.log('PASS early and oversize Ctrl+S, conditional save and stale draft')
+
+  await page.context().clearCookies()
+  assert.equal(await save('recover me'), 401)
+  await page.fill('#username', 'reviewer')
+  await page.fill('#password', password)
+  await button(page, 'SIGN IN').click()
+  await editor.getByText('recover me').waitFor()
+  assert.equal(new URL(page.url()).pathname, '/edit/slow.txt')
+  assert.equal(await save('still stale'), 412)
+  assert.equal(read('slow.txt'), 'external')
+  console.log('PASS same-account sign-in restores the draft and keeps the original revision')
 }
 
 async function checkMobile(browser) {
