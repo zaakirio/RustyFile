@@ -453,6 +453,37 @@ fn detect_subtitles_sync(video_path: &Path) -> Vec<String> {
     subtitles
 }
 
+pub(crate) fn file_fingerprint(metadata: &std::fs::Metadata) -> blake3::Hasher {
+    let modified: chrono::DateTime<chrono::Utc> = metadata
+        .modified()
+        .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+        .into();
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&metadata.len().to_le_bytes());
+    hasher.update(&modified.timestamp().to_le_bytes());
+    hasher.update(&modified.timestamp_subsec_nanos().to_le_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        hasher.update(&metadata.dev().to_le_bytes());
+        hasher.update(&metadata.ino().to_le_bytes());
+        hasher.update(&metadata.ctime().to_le_bytes());
+        hasher.update(&metadata.ctime_nsec().to_le_bytes());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        hasher.update(&metadata.creation_time().to_le_bytes());
+    }
+    hasher
+}
+
+pub(crate) fn media_key(source: &Path, metadata: &std::fs::Metadata) -> String {
+    let mut hasher = file_fingerprint(metadata);
+    hasher.update(source.as_os_str().as_encoded_bytes());
+    hasher.finalize().to_hex()[..24].to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

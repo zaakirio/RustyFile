@@ -4,8 +4,6 @@ use std::sync::Arc;
 
 use tokio::sync::Semaphore;
 
-const HASH_PREFIX_LEN: usize = 24;
-
 #[async_trait::async_trait]
 pub trait VideoTranscoder: Send + Sync {
     fn source_key(&self, source: &Path) -> Result<String, TranscodeError>;
@@ -84,18 +82,7 @@ impl VideoTranscoder for HlsTranscoder {
     fn source_key(&self, source: &Path) -> Result<String, TranscodeError> {
         let meta = std::fs::metadata(source).map_err(|_| TranscodeError::IoError)?;
 
-        let mtime = meta
-            .modified()
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(source.to_string_lossy().as_bytes());
-        hasher.update(&mtime.to_le_bytes());
-
-        Ok(hasher.finalize().to_hex()[..HASH_PREFIX_LEN].to_string())
+        Ok(super::file_ops::media_key(source, &meta))
     }
 
     async fn playlist(&self, source: &Path, source_key: &str) -> Result<String, TranscodeError> {

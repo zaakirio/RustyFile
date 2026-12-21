@@ -13,7 +13,7 @@ use crate::services::transcoder::VideoTranscoder;
 use crate::state::AppState;
 
 /// Segments are immutable for a given source, so clients may cache for a day.
-const SEGMENT_CACHE_CONTROL: &str = "public, max-age=86400, immutable";
+const SEGMENT_CACHE_CONTROL: &str = "private, max-age=86400, immutable";
 
 async fn playlist(
     State(state): State<AppState>,

@@ -134,26 +134,8 @@ pub(crate) async fn stream_file_response(
         .into();
     let last_modified = modified.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
 
-    let etag = {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(&file_size.to_le_bytes());
-        hasher.update(&modified.timestamp().to_le_bytes());
-        hasher.update(&modified.timestamp_subsec_nanos().to_le_bytes());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            hasher.update(&metadata.dev().to_le_bytes());
-            hasher.update(&metadata.ino().to_le_bytes());
-            hasher.update(&metadata.ctime().to_le_bytes());
-            hasher.update(&metadata.ctime_nsec().to_le_bytes());
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            hasher.update(&metadata.creation_time().to_le_bytes());
-        }
-        format!("\"{}\"", &hasher.finalize().to_hex()[..32])
-    };
+    let digest = file_ops::file_fingerprint(&metadata).finalize();
+    let etag = format!("\"{}\"", &digest.to_hex()[..32]);
 
     if let Some(if_none_match) = headers
         .get(header::IF_NONE_MATCH)

@@ -12,9 +12,6 @@ use crate::services::file_ops;
 use crate::services::thumbnail::ThumbnailGenerator;
 use crate::state::AppState;
 
-/// Thumbnails are content-addressed by source path, so clients may cache for a day.
-const THUMB_CACHE_CONTROL: &str = "public, max-age=86400, immutable";
-
 async fn thumbnail(
     State(state): State<AppState>,
     Path(user_path): Path<String>,
@@ -35,7 +32,7 @@ async fn thumbnail(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "image/jpeg")
         .header(header::CONTENT_LENGTH, meta.len())
-        .header(header::CACHE_CONTROL, THUMB_CACHE_CONTROL)
+        .header(header::CACHE_CONTROL, "private, no-cache")
         .body(body)?)
 }
 
