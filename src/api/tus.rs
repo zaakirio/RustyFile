@@ -161,16 +161,29 @@ async fn create_upload(
     let uid = upload_id.clone();
     let user_id = user.id;
     let exp_str = expires_str.clone();
+    let (db_name, db_dest) = (filename.clone(), destination.clone());
 
     crate::db::interact(&state.db, move |conn| {
         conn.execute(
             "INSERT INTO uploads (id, filename, destination, total_bytes, received_bytes, created_by, expires_at, completed)
              VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, 0)",
-            params![uid, filename, destination, total_bytes, user_id, exp_str],
+            params![uid, db_name, db_dest, total_bytes, user_id, exp_str],
         )?;
         Ok(())
     })
     .await?;
+
+    // A zero-length TUS upload is complete at creation and receives no PATCH.
+    if total_bytes == 0 {
+        if let Err(err) = publish(&state, &upload_id, &filename, &destination, 0).await {
+            let _ = tokio::fs::remove_file(tmp).await;
+            crate::db::interact(&state.db, move |conn| {
+                conn.execute("DELETE FROM uploads WHERE id=?1", params![upload_id])
+            })
+            .await?;
+            return Err(err);
+        }
+    }
 
     let location = format!("/api/tus/{upload_id}");
     let mut resp_headers = HeaderMap::new();
@@ -295,6 +308,16 @@ async fn append_chunk(
             .await
             .map_err(AppError::Io)?;
 
+        // Discard any tail left by an interrupted PATCH or a failed publication.
+        let len = file.metadata().await?.len();
+        if len < received_bytes as u64 {
+            return Err(AppError::Conflict(
+                "Upload data missing, restart upload".into(),
+            ));
+        }
+        if len > received_bytes as u64 {
+            file.set_len(received_bytes as u64).await?;
+        }
         let max_chunk = total_bytes - received_bytes;
         let mut written: i64 = 0;
         let mut stream = body.into_data_stream();
@@ -343,70 +366,11 @@ async fn append_chunk(
 
     let new_offset = received_bytes + chunk_len;
 
-    let is_complete = new_offset >= total_bytes;
-
-    {
-        let uid = upload_id.clone();
-        crate::db::interact(&state.db, move |conn| {
-            conn.execute(
-                "UPDATE uploads SET received_bytes = ?1, completed = ?2 WHERE id = ?3",
-                params![new_offset, if is_complete { 1 } else { 0 }, uid],
-            )?;
-            Ok(())
-        })
-        .await?;
-    }
-
-    if is_complete {
+    if new_offset == total_bytes {
+        publish(&state, &upload_id, &filename, &destination, total_bytes).await?;
         UPLOAD_LOCKS.remove(&upload_id);
-
-        let dest_dir = if destination.is_empty() {
-            (*state.canonical_root).clone()
-        } else {
-            file_ops::safe_resolve(&state.canonical_root, &destination)?
-        };
-
-        let final_path = dest_dir.join(&filename);
-
-        if !final_path.starts_with(&*state.canonical_root) {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            return Err(AppError::Forbidden(
-                "Upload destination escapes root directory".into(),
-            ));
-        }
-
-        if let Some(parent) = final_path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(AppError::Io)?;
-        }
-
-        tokio::fs::rename(&tmp, &final_path)
-            .await
-            .map_err(AppError::Io)?;
-
-        tracing::info!(
-            upload_id = %upload_id,
-            filename = %filename,
-            destination = %destination,
-            bytes = total_bytes,
-            "TUS upload completed"
-        );
-
-        let cache_key = dest_dir.to_string_lossy().to_string();
-        state.dir_cache.invalidate(&cache_key).await;
-
-        let indexer = state.search_indexer.clone();
-        let idx_path = final_path
-            .strip_prefix(&*state.canonical_root)
-            .map_err(|_| AppError::BadRequest("resolved upload path escaped root".into()))?
-            .iter()
-            .map(|component| component.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        tokio::spawn(async move {
-            let _ = indexer.upsert(&idx_path).await;
-        });
+    } else {
+        record_offset(&state, &upload_id, new_offset, false).await?;
     }
 
     let mut resp_headers = HeaderMap::new();
@@ -422,12 +386,76 @@ async fn append_chunk(
     Ok((StatusCode::NO_CONTENT, resp_headers).into_response())
 }
 
+async fn record_offset(
+    state: &AppState,
+    id: &str,
+    offset: i64,
+    complete: bool,
+) -> Result<(), AppError> {
+    let id = id.to_owned();
+    crate::db::interact(&state.db, move |conn| {
+        conn.execute(
+            "UPDATE uploads SET received_bytes=?1, completed=?2 WHERE id=?3",
+            params![offset, complete, id],
+        )?;
+        Ok(())
+    })
+    .await
+}
+
+async fn publish(
+    state: &AppState,
+    id: &str,
+    filename: &str,
+    destination: &str,
+    len: i64,
+) -> Result<(), AppError> {
+    let dir = file_ops::safe_resolve(&state.canonical_root, destination)?;
+    let target = dir.join(filename);
+    let source = temp_path(&state.config.cache_dir, id);
+    let mut input = tokio::fs::File::open(&source).await?;
+    tokio::fs::create_dir_all(&dir).await?;
+    // The upload cache may be on another mount. Stage beside the final name
+    // and publish without replacing a file created while this upload ran.
+    let staged = tempfile::NamedTempFile::new_in(&dir)?;
+    let mut output = tokio::fs::File::from_std(staged.reopen()?);
+    if tokio::io::copy(&mut input, &mut output).await? != len as u64 {
+        return Err(AppError::Conflict("Incomplete upload data".into()));
+    }
+    output.flush().await?;
+    output.sync_all().await?;
+    drop(output);
+    drop(input);
+    staged
+        .persist_noclobber(&target)
+        .map_err(|e| match e.error.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                AppError::Conflict("Destination already exists".into())
+            }
+            _ => AppError::Io(e.error),
+        })?;
+    record_offset(state, id, len, true).await?;
+    let _ = tokio::fs::remove_file(source).await;
+    state.dir_cache.invalidate(&dir.to_string_lossy()).await;
+    let relative = target
+        .strip_prefix(&*state.canonical_root)
+        .expect("resolved inside root")
+        .to_string_lossy()
+        .replace('\\', "/");
+    if let Err(error) = state.search_indexer.upsert(&relative).await {
+        tracing::warn!(%error,"Failed to index upload");
+    }
+    Ok(())
+}
+
 async fn cancel_upload(
     State(state): State<AppState>,
     Path(upload_id): Path<String>,
 ) -> Result<Response, AppError> {
     let uid = upload_id.clone();
 
+    let lock = upload_lock(&upload_id);
+    let _guard = lock.lock().await;
     let rows_affected = crate::db::interact(&state.db, move |conn| {
         conn.execute("DELETE FROM uploads WHERE id = ?1", params![uid])
     })
@@ -495,18 +523,22 @@ async fn cleanup_expired(db: &deadpool_sqlite::Pool, cache_dir: &str) -> Result<
 
     tracing::info!(count = expired_ids.len(), "Cleaning up expired TUS uploads");
 
-    for id in &expired_ids {
-        let tmp = temp_path(cache_dir, id);
-        let _ = tokio::fs::remove_file(&tmp).await;
-    }
-
-    crate::db::interact(db, move |conn| {
-        for id in &expired_ids {
-            conn.execute("DELETE FROM uploads WHERE id = ?1", params![id])?;
+    for id in expired_ids {
+        let lock = upload_lock(&id);
+        let _guard = lock.lock().await;
+        let uid = id.clone();
+        let removed = crate::db::interact(db, move |conn| {
+            conn.execute(
+                "DELETE FROM uploads WHERE id=?1 AND completed=0",
+                params![uid],
+            )
+        })
+        .await?;
+        if removed > 0 {
+            let _ = tokio::fs::remove_file(temp_path(cache_dir, &id)).await;
         }
-        Ok(())
-    })
-    .await?;
+        UPLOAD_LOCKS.remove(&id);
+    }
 
     Ok(())
 }

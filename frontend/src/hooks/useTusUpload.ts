@@ -12,6 +12,7 @@ export interface UploadItem {
 }
 
 interface InternalItem extends UploadItem {
+  destination: string
   file: File
   tusUpload: tus.Upload | null
   startedAt: number
@@ -77,27 +78,25 @@ export function useTusUpload({
       const item = map.get(id)
       if (!item) return
 
-      const path = currentPathRef.current
-      const dest = path ? `${path}/${item.name}` : item.name
-
       item.status = 'uploading'
       item.startedAt = Date.now()
       item.bytesAtStart = 0
       activeCountRef.current++
       syncState()
 
-      const upload = new tus.Upload(item.file, {
+      const upload = item.tusUpload ?? new tus.Upload(item.file, {
+        storeFingerprintForResuming: false,
         endpoint: '/api/tus',
         retryDelays: [0, 1000, 3000, 5000, 10000],
         chunkSize: 5 * 1024 * 1024,
         metadata: {
           filename: item.name,
-          destination: dest,
+          destination: item.destination,
         },
         onProgress: (bytesUploaded: number, bytesTotal: number) => {
           const current = map.get(id)
           if (!current) return
-          current.progress = Math.round((bytesUploaded / bytesTotal) * 100)
+          current.progress = bytesTotal === 0 ? 100 : Math.round((bytesUploaded / bytesTotal) * 100)
           const elapsed = (Date.now() - current.startedAt) / 1000
           current.speed =
             elapsed > 0 ? (bytesUploaded - current.bytesAtStart) / elapsed : 0
@@ -165,6 +164,7 @@ export function useTusUpload({
           progress: 0,
           speed: 0,
           status: 'queued',
+          destination: currentPathRef.current,
           file,
           tusUpload: null,
           startedAt: 0,
@@ -183,7 +183,7 @@ export function useTusUpload({
       const map = internalRef.current
       const item = map.get(id)
       if (!item || item.status !== 'uploading') return
-      item.tusUpload?.abort()
+      void item.tusUpload?.abort()
       item.status = 'paused'
       item.speed = 0
       activeCountRef.current--
