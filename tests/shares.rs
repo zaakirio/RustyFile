@@ -515,6 +515,14 @@ async fn drop_upload_lands_in_directory_and_never_overwrites() {
     )
     .await;
 
+    let download = app
+        .client
+        .get(app.url(&format!("/api/public/shares/{share_token}/download")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(download.status(), 403, "drop links are upload-only");
+
     let upload_url = app.url(&format!("/api/public/shares/{share_token}/upload"));
 
     // First upload (no auth).
