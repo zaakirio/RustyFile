@@ -1,5 +1,5 @@
 use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -38,6 +38,9 @@ pub(crate) struct BrowseQuery {
     #[serde(default)]
     pub sort: SortField,
     pub order: Option<String>,
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +62,8 @@ struct FileInfoResponse {
     entry: file_ops::FileEntry,
     #[serde(skip_serializing_if = "Option::is_none")]
     content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     subtitles: Option<Vec<String>>,
 }
@@ -85,90 +90,79 @@ async fn browse(
         let cache_key = resolved.to_string_lossy().into_owned();
         let root = state.canonical_root.clone();
         let max_items = state.config.max_listing_items;
+        let limit = query.limit.unwrap_or(max_items).min(max_items);
+        if limit == 0 {
+            return Err(AppError::BadRequest(
+                "Listing limit must be positive".into(),
+            ));
+        }
         let resolved_clone = resolved.clone();
 
         let cached = state
             .dir_cache
             .get_or_insert(cache_key, || async {
-                let listing = file_ops::list_directory(&root, &resolved_clone, max_items).await?;
+                let listing = file_ops::list_directory(&root, &resolved_clone).await?;
                 Ok(std::sync::Arc::new(listing))
             })
             .await?;
 
-        // Sort via an index vector to avoid deep-cloning the entire DirListing.
         let items = &cached.items;
-        let sort_field = &query.sort;
-        let ascending = query.order.as_deref().unwrap_or("asc") != "desc";
-
-        let mut indices: Vec<usize> = (0..items.len()).collect();
-        indices.sort_by(|&i, &j| {
-            let a = &items[i];
-            let b = &items[j];
-
-            match (a.is_dir, b.is_dir) {
-                (true, false) => return std::cmp::Ordering::Less,
-                (false, true) => return std::cmp::Ordering::Greater,
-                _ => {}
-            }
-
-            let ord = match sort_field {
-                SortField::Size => a.size.cmp(&b.size),
-                SortField::Modified => a.modified.cmp(&b.modified),
-                SortField::Type => {
-                    let ext_a = a.extension.as_deref().unwrap_or("");
-                    let ext_b = b.extension.as_deref().unwrap_or("");
-                    ext_a.to_lowercase().cmp(&ext_b.to_lowercase())
-                }
-                SortField::Name | SortField::Unknown => {
-                    a.name.to_lowercase().cmp(&b.name.to_lowercase())
-                }
+        let descending = query.order.as_deref() == Some("desc");
+        let offset = query.offset.min(items.len());
+        let end = offset.saturating_add(limit).min(items.len());
+        let page: Vec<_> =
+            if matches!(query.sort, SortField::Name | SortField::Unknown) && !descending {
+                items[offset..end].iter().collect()
+            } else {
+                // Stable sorting preserves the cached alphabetical tie-breaker.
+                let mut sorted: Vec<_> = items.iter().collect();
+                sorted.sort_by(|a, b| {
+                    b.is_dir.cmp(&a.is_dir).then_with(|| {
+                        let ord = match query.sort {
+                            SortField::Size => a.size.cmp(&b.size),
+                            SortField::Modified => a.modified.cmp(&b.modified),
+                            SortField::Type => {
+                                let ext_a = a.extension.as_deref().unwrap_or("");
+                                let ext_b = b.extension.as_deref().unwrap_or("");
+                                ext_a.to_lowercase().cmp(&ext_b.to_lowercase())
+                            }
+                            SortField::Name | SortField::Unknown => a
+                                .name
+                                .to_lowercase()
+                                .cmp(&b.name.to_lowercase())
+                                .then_with(|| a.name.cmp(&b.name)),
+                        };
+                        if descending {
+                            ord.reverse()
+                        } else {
+                            ord
+                        }
+                    })
+                });
+                sorted[offset..end].to_vec()
             };
 
-            if ascending {
-                ord
-            } else {
-                ord.reverse()
-            }
-        });
-
-        let sorted_items: Vec<&file_ops::FileEntry> = indices.iter().map(|&i| &items[i]).collect();
-
-        // Build response JSON directly from the Arc without cloning the listing.
+        let num_dirs = page.partition_point(|entry| entry.is_dir);
         let response = serde_json::json!({
             "path": cached.path,
-            "items": sorted_items,
-            "num_dirs": cached.num_dirs,
-            "num_files": cached.num_files,
-            "total": cached.total,
-            "truncated": cached.truncated,
+            "items": page,
+            "num_dirs": num_dirs,
+            "num_files": page.len() - num_dirs,
+            "total": items.len(),
+            "truncated": end < items.len(),
         });
-
         Ok(Json(response))
     } else {
         let entry = file_ops::file_info(&state.canonical_root, &resolved).await?;
 
         let content = if query.content.unwrap_or(false) {
-            let is_text = entry
-                .mime_type
-                .as_deref()
-                .map(|m| {
-                    m.starts_with("text/")
-                        || m.contains("json")
-                        || m.contains("xml")
-                        || m.contains("javascript")
-                        || m.contains("yaml")
-                        || m.contains("toml")
-                })
-                .unwrap_or(false);
-
-            if is_text {
-                file_ops::read_text_content(&resolved).await.ok()
-            } else {
-                None
-            }
+            Some(file_ops::read_text_content(&resolved).await?)
         } else {
             None
         };
+        let revision = content
+            .as_ref()
+            .map(|text| file_ops::revision(text.as_bytes()));
 
         let subtitles = if entry
             .mime_type
@@ -189,6 +183,7 @@ async fn browse(
         let response = FileInfoResponse {
             entry,
             content,
+            revision,
             subtitles,
         };
 
@@ -202,8 +197,9 @@ async fn save_file(
     State(state): State<AppState>,
     Path(user_path): Path<String>,
     Extension(_user): Extension<user_repo::User>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
-) -> Result<(StatusCode, Json<MutationResponse>), AppError> {
+) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
     let resolved = file_ops::safe_resolve(&state.canonical_root, &user_path)?;
 
     // Check blocked file extensions.
@@ -211,7 +207,26 @@ async fn save_file(
         file_ops::check_blocked_extension(name, &state.blocked_extensions)?;
     }
 
-    file_ops::write_file(&resolved, &body).await?;
+    let target = resolved.clone();
+    let revision = tokio::task::spawn_blocking(move || {
+        let expected = headers
+            .get(header::IF_MATCH)
+            .map(|h| h.to_str())
+            .transpose()
+            .map_err(|_| AppError::BadRequest("Invalid If-Match header".into()))?;
+        let published = file_ops::write_file(&target, &body, expected)?;
+        Ok::<_, AppError>(published.then(|| file_ops::revision(&body)))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))??;
+    let Some(revision) = revision else {
+        return Ok((
+            StatusCode::PRECONDITION_FAILED,
+            Json(
+                serde_json::json!({ "error": "The file changed or was deleted. Keep a copy of your edits before reloading." }),
+            ),
+        ));
+    };
 
     if let Some(parent) = resolved.parent() {
         let key = parent.to_string_lossy().into_owned();
@@ -226,9 +241,10 @@ async fn save_file(
 
     Ok((
         StatusCode::OK,
-        Json(MutationResponse {
-            message: format!("File saved: {user_path}"),
-        }),
+        Json(serde_json::json!({
+            "message": format!("File saved: {user_path}"),
+            "revision": revision,
+        })),
     ))
 }
 
@@ -275,15 +291,8 @@ async fn remove(
     Path(user_path): Path<String>,
     Extension(_user): Extension<user_repo::User>,
 ) -> Result<Json<MutationResponse>, AppError> {
-    let resolved = file_ops::safe_resolve(&state.canonical_root, &user_path)?;
-
-    // Need is_dir before delete to choose index removal strategy.
-    let is_dir = tokio::fs::metadata(&resolved)
-        .await
-        .map(|m| m.is_dir())
-        .unwrap_or(false);
-
-    file_ops::delete(&state.canonical_root, &resolved).await?;
+    let resolved = file_ops::resolve_entry(&state.canonical_root, &user_path)?;
+    let is_dir = file_ops::delete(&state.canonical_root, &resolved).await?;
 
     if let Some(parent) = resolved.parent() {
         let key = parent.to_string_lossy().into_owned();
@@ -311,8 +320,8 @@ async fn rename_item(
     Extension(_user): Extension<user_repo::User>,
     Json(body): Json<RenameBody>,
 ) -> Result<Json<MutationResponse>, AppError> {
-    let from = file_ops::safe_resolve(&state.canonical_root, &user_path)?;
-    let to = file_ops::safe_resolve(&state.canonical_root, &body.destination)?;
+    let from = file_ops::resolve_entry(&state.canonical_root, &user_path)?;
+    let to = file_ops::resolve_entry(&state.canonical_root, &body.destination)?;
 
     file_ops::rename(&from, &to, body.overwrite).await?;
 

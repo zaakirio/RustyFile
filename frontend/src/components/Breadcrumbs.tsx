@@ -27,6 +27,8 @@ export default function Breadcrumbs({ path, onNavigate }: BreadcrumbsProps) {
           <span key={segmentPath} className="flex items-center min-w-0">
             <span className="text-muted mx-1 shrink-0">/</span>
             <button
+              disabled={isLast}
+              aria-current={isLast ? "page" : undefined}
               onClick={() => onNavigate(segmentPath)}
               className={`truncate transition-colors hover:text-primary ${
                 isLast

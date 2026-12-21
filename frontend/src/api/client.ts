@@ -18,17 +18,19 @@ async function request<T>(
   body?: unknown,
   raw = false,
   signal?: AbortSignal,
+  revision?: string,
 ): Promise<T> {
   const headers: Record<string, string> = {}
   if (body && !raw) headers['Content-Type'] = 'application/json'
-  if (body && raw) headers['Content-Type'] = 'text/plain'
+  if (revision) headers['If-Match'] = revision
+  if (body !== undefined && raw) headers['Content-Type'] = 'text/plain'
 
   const res = await fetch(path, {
     method,
     headers,
     signal,
     // Auth is handled entirely via HttpOnly cookie (sent automatically for same-origin).
-    body: body ? (raw ? (body as string) : JSON.stringify(body)) : undefined,
+    body: body !== undefined ? (raw ? (body as string) : JSON.stringify(body)) : undefined,
   })
 
   if (!res.ok) {
@@ -52,8 +54,8 @@ export const api = {
     request<T>('GET', path, undefined, false, signal),
   post: <T>(path: string, body?: unknown, signal?: AbortSignal) =>
     request<T>('POST', path, body, false, signal),
-  put: <T>(path: string, body?: unknown, raw = false, signal?: AbortSignal) =>
-    request<T>('PUT', path, body, raw, signal),
+  put: <T>(path: string, body: string, revision: string) =>
+    request<T>('PUT', path, body, true, undefined, revision),
   patch: <T>(path: string, body?: unknown, signal?: AbortSignal) =>
     request<T>('PATCH', path, body, false, signal),
   delete: <T>(path: string, signal?: AbortSignal) =>

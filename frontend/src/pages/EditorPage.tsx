@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate, useBlocker } from 'react-router'
 import { NavArrowLeft, NavArrowRight } from 'iconoir-react'
 import { api } from '../api/client'
 import { encodeFsPath, extractFsPath } from '../lib/paths'
@@ -25,7 +25,14 @@ export default function EditorPage() {
   const [error, setError] = useState<string | null>(null)
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 })
 
+  const [revision, setRevision] = useState<string>()
   const modified = content !== originalContent
+  const blocker = useBlocker(modified)
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    if (window.confirm('You have unsaved changes. Discard them?')) blocker.proceed()
+    else blocker.reset()
+  }, [blocker])
 
   // Warn on browser navigation when modified
   useEffect(() => {
@@ -45,9 +52,11 @@ export default function EditorPage() {
       setLoading(true)
       setError(null)
       try {
-        const info = await api.get<FileInfo>(`/api/fs/${encodeFsPath(filePath)}?content=true`)
+        const info = await api.get<FileInfo>(`/api/entries/${encodeFsPath(filePath)}?content=true`)
         if (!cancelled) {
-          const text = info.content ?? ''
+          if (info.content === undefined || !info.revision) throw new Error('Cannot open this file as text')
+          const text = info.content
+          setRevision(info.revision)
           setOriginalContent(text)
           setContent(text)
         }
@@ -65,26 +74,27 @@ export default function EditorPage() {
 
   // Save handler
   const handleSave = useCallback(async () => {
-    if (saving) return
+    if (saving || loading || !modified || !revision) return
+    setError(null)
     setSaving(true)
     try {
-      await api.put(`/api/fs/${encodeFsPath(filePath)}`, content, true)
+      const saved = await api.put<{ revision: string }>(`/api/entries/${encodeFsPath(filePath)}`, content, revision)
+      setRevision(saved.revision)
       setOriginalContent(content)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save file')
     } finally {
       setSaving(false)
     }
-  }, [filePath, content, saving])
+  }, [filePath, content, saving, loading, modified, revision])
 
   // Close handler - navigate to parent directory
   const handleClose = useCallback(() => {
-    if (modified && !window.confirm('You have unsaved changes. Discard them?')) return
     const parts = filePath.split('/')
     parts.pop()
     const parentDir = encodeFsPath(parts.join('/'))
     navigate(`/browse/${parentDir}`)
-  }, [filePath, navigate, modified])
+  }, [filePath, navigate])
 
   // Keyboard shortcut: Ctrl/Cmd+S to save
   useEffect(() => {
@@ -129,10 +139,7 @@ export default function EditorPage() {
       <header className="h-14 border-b border-borders flex items-center px-4 md:px-6 shrink-0 gap-4">
         <div className="flex items-center gap-1 shrink-0">
           <button
-            onClick={() => {
-              if (modified && !window.confirm('You have unsaved changes. Discard them?')) return
-              navigate(-1)
-            }}
+            onClick={() => navigate(-1)}
             className="p-1.5 text-muted hover:text-primary transition-colors"
             title="Back"
           >
@@ -148,10 +155,7 @@ export default function EditorPage() {
         </div>
         <Breadcrumbs
           path={filePath}
-          onNavigate={(p) => {
-            if (modified && !window.confirm('You have unsaved changes. Discard them?')) return
-            navigate(`/browse/${encodeFsPath(p)}`)
-          }}
+          onNavigate={(p) => navigate(`/browse/${encodeFsPath(p)}`)}
         />
         <div className="ml-auto flex items-center gap-2 shrink-0">
           <span className="font-mono text-[11px] text-muted uppercase tracking-wider hidden md:block">
@@ -164,7 +168,7 @@ export default function EditorPage() {
           )}
           <button
             onClick={handleSave}
-            disabled={saving || !modified}
+            disabled={!revision || saving || !modified}
             className="font-mono text-[13px] font-bold uppercase tracking-widest px-3 py-1.5 bg-primary text-background hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[4px_4px_0px_#E45301] transition-all disabled:opacity-40 disabled:hover:translate-x-0 disabled:hover:translate-y-0 disabled:hover:shadow-none"
           >
             {saving ? 'SAVING...' : 'SAVE'}

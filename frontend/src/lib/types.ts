@@ -22,6 +22,8 @@ export interface DirListing {
   items: FileEntry[]
   num_dirs: number
   num_files: number
+  total?: number | null
+  truncated?: boolean
 }
 
 export interface FileInfo {
@@ -33,6 +35,7 @@ export interface FileInfo {
   mime_type: string | null
   extension: string | null
   content?: string
+  revision?: string
   subtitles?: string[]
 }
 

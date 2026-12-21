@@ -116,10 +116,12 @@ pub(crate) async fn stream_file_response(
     headers: &HeaderMap,
     inline_requested: bool,
 ) -> Result<Response<Body>, AppError> {
-    let metadata = tokio::fs::metadata(&resolved)
+    let file = tokio::fs::File::open(&resolved)
         .await
         .map_err(|_| AppError::NotFound("File not found".into()))?;
 
+    // Metadata and streamed bytes must refer to the same file across an atomic replacement.
+    let metadata = file.metadata().await?;
     if metadata.is_dir() {
         return Err(AppError::BadRequest("Cannot download a directory".into()));
     }
@@ -136,6 +138,20 @@ pub(crate) async fn stream_file_response(
         let mut hasher = blake3::Hasher::new();
         hasher.update(&file_size.to_le_bytes());
         hasher.update(&modified.timestamp().to_le_bytes());
+        hasher.update(&modified.timestamp_subsec_nanos().to_le_bytes());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            hasher.update(&metadata.dev().to_le_bytes());
+            hasher.update(&metadata.ino().to_le_bytes());
+            hasher.update(&metadata.ctime().to_le_bytes());
+            hasher.update(&metadata.ctime_nsec().to_le_bytes());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            hasher.update(&metadata.creation_time().to_le_bytes());
+        }
         format!("\"{}\"", &hasher.finalize().to_hex()[..32])
     };
 
@@ -143,15 +159,17 @@ pub(crate) async fn stream_file_response(
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
     {
-        if if_none_match == etag || if_none_match == "*" {
+        if if_none_match
+            .split(',')
+            .map(str::trim)
+            .any(|tag| tag == "*" || tag.trim_start_matches("W/") == etag)
+        {
             return Ok(Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
                 .header(header::ETAG, &etag)
                 .body(Body::empty())?);
         }
-    }
-
-    if let Some(ims) = headers
+    } else if let Some(ims) = headers
         .get(header::IF_MODIFIED_SINCE)
         .and_then(|v| v.to_str().ok())
     {
@@ -192,7 +210,7 @@ pub(crate) async fn stream_file_response(
     match range_header.and_then(|h| parse_range(h, file_size)) {
         Some(range) => {
             serve_partial(
-                resolved,
+                file,
                 file_size,
                 range,
                 &mime,
@@ -209,29 +227,18 @@ pub(crate) async fn stream_file_response(
                 .header(header::CONTENT_RANGE, format!("bytes */{file_size}"))
                 .body(body)?)
         }
-        None => {
-            serve_full(
-                resolved,
-                file_size,
-                &mime,
-                &disposition,
-                &last_modified,
-                &etag,
-            )
-            .await
-        }
+        None => serve_full(file, file_size, &mime, &disposition, &last_modified, &etag).await,
     }
 }
 
 async fn serve_full(
-    path: std::path::PathBuf,
+    file: tokio::fs::File,
     file_size: u64,
     mime: &str,
     disposition: &str,
     last_modified: &str,
     etag: &str,
 ) -> Result<Response<Body>, AppError> {
-    let file = tokio::fs::File::open(&path).await.map_err(AppError::Io)?;
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
 
@@ -250,7 +257,7 @@ async fn serve_full(
 }
 
 async fn serve_partial(
-    path: std::path::PathBuf,
+    mut file: tokio::fs::File,
     file_size: u64,
     range: ByteRange,
     mime: &str,
@@ -258,8 +265,6 @@ async fn serve_partial(
     last_modified: &str,
     etag: &str,
 ) -> Result<Response<Body>, AppError> {
-    let mut file = tokio::fs::File::open(&path).await.map_err(AppError::Io)?;
-
     file.seek(std::io::SeekFrom::Start(range.start))
         .await
         .map_err(AppError::Io)?;

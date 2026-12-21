@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router'
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, useLocation } from 'react-router'
 import { AuthProvider } from './hooks/useAuth'
 import { useAuth } from './hooks/auth-context'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -28,21 +28,25 @@ function LoadingScreen() {
   )
 }
 
-export default function App() {
-  return (
+const router = createBrowserRouter([{
+  path: '*',
+  element: (
     <ErrorBoundary>
-      <BrowserRouter>
-        <div className="grain-overlay" />
-        <AuthProvider>
-          <AppRoutes />
-        </AuthProvider>
-      </BrowserRouter>
+      <div className="grain-overlay" />
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
     </ErrorBoundary>
-  )
+  ),
+}])
+
+export default function App() {
+  return <RouterProvider router={router} />
 }
 
 function AppRoutes() {
   const { setupRequired, loading } = useAuth()
+  const { pathname } = useLocation()
 
   if (loading) return <LoadingScreen />
 
@@ -52,7 +56,7 @@ function AppRoutes() {
       {/* Public share landing page — recipients are anonymous, no auth gate. */}
       <Route
         path="/share/:token"
-        element={<Suspense fallback={<LoadingScreen />}><SharePage /></Suspense>}
+        element={<Suspense fallback={<LoadingScreen />}><SharePage key={pathname} /></Suspense>}
       />
       <Route
         element={
@@ -62,7 +66,7 @@ function AppRoutes() {
         }
       >
         <Route path="/browse/*" element={<Suspense fallback={<LoadingScreen />}><BrowserPage /></Suspense>} />
-        <Route path="/edit/*" element={<Suspense fallback={<LoadingScreen />}><EditorPage /></Suspense>} />
+        <Route path="/edit/*" element={<Suspense fallback={<LoadingScreen />}><EditorPage key={pathname} /></Suspense>} />
         <Route path="/play/*" element={<Suspense fallback={<LoadingScreen />}><PlayerPage /></Suspense>} />
         <Route path="/preview/*" element={<Suspense fallback={<LoadingScreen />}><PreviewPage /></Suspense>} />
         <Route path="/shares" element={<Suspense fallback={<LoadingScreen />}><SharesPage /></Suspense>} />

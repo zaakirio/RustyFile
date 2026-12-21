@@ -14,22 +14,26 @@ export default function BottomNav() {
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 h-20 bg-surface-lowest flex items-stretch z-50">
       {TABS.map(({ to, label, icon: Icon, needsFile }) => {
-        // For file-dependent tabs, check if a file is currently open
-        const hasFile = needsFile && location.pathname.startsWith(to + '/')
-        const isDisabled = needsFile && !hasFile && !location.pathname.startsWith(to)
-        const dest = isDisabled ? '/browse' : to
-
+        const activeFile = location.pathname.startsWith(to + '/')
+        if (needsFile && !activeFile) {
+          return (
+            <span key={to} aria-disabled="true" className="flex-1 flex flex-col items-center justify-center gap-1.5 text-muted/60">
+              <Icon width={20} height={20} strokeWidth={1.8} />
+              <span className="font-mono text-[10px] tracking-widest">{label}</span>
+            </span>
+          )
+        }
+        const dest = needsFile ? location.pathname : to
         return (
           <NavLink
             key={to}
             to={dest}
+            onClick={e => { if (location.pathname === dest) e.preventDefault() }}
             className={({ isActive }) =>
               `flex-1 flex flex-col items-center justify-center gap-1.5 transition-colors ${
                 isActive
                   ? 'text-primary-light border-t-[4px] border-primary-light'
-                  : isDisabled
-                    ? 'text-muted/40 border-t-[4px] border-transparent'
-                    : 'text-outline border-t-[4px] border-transparent'
+                  : 'text-muted hover:text-primary'
               }`
             }
           >

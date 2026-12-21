@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::fs;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -120,7 +122,7 @@ impl FileEntry {
     }
 }
 
-pub(crate) fn safe_resolve(canonical_root: &Path, user_path: &str) -> Result<PathBuf, AppError> {
+fn relative_path(user_path: &str) -> Result<PathBuf, AppError> {
     if user_path.as_bytes().contains(&0) {
         return Err(AppError::BadRequest(
             "Invalid path: null bytes not allowed".into(),
@@ -141,7 +143,26 @@ pub(crate) fn safe_resolve(canonical_root: &Path, user_path: &str) -> Result<Pat
         }
     }
 
-    let target = canonical_root.join(&relative);
+    Ok(relative)
+}
+
+pub(crate) fn safe_resolve(canonical_root: &Path, user_path: &str) -> Result<PathBuf, AppError> {
+    resolve_under_root(canonical_root, &relative_path(user_path)?)
+}
+
+// Removing or renaming an entry must preserve the identity of the last
+// component, even if it is a dangling symlink or points to a directory.
+pub(crate) fn resolve_entry(canonical_root: &Path, user_path: &str) -> Result<PathBuf, AppError> {
+    let path = relative_path(user_path)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| AppError::Forbidden("Cannot modify the root directory".into()))?;
+    let parent = resolve_under_root(canonical_root, path.parent().unwrap())?;
+    Ok(parent.join(name))
+}
+
+fn resolve_under_root(canonical_root: &Path, relative: &Path) -> Result<PathBuf, AppError> {
+    let target = canonical_root.join(relative);
 
     // Non-existent paths: canonicalize nearest ancestor, re-append remainder.
     let canonical_target = if target.exists() {
@@ -174,57 +195,44 @@ pub(crate) fn safe_resolve(canonical_root: &Path, user_path: &str) -> Result<Pat
 pub(crate) async fn list_directory(
     canonical_root: &Path,
     dir_path: &Path,
-    max_items: usize,
 ) -> Result<DirListing, AppError> {
-    let mut entries = tokio::fs::read_dir(dir_path)
-        .await
-        .map_err(|_| AppError::NotFound("Cannot read directory".into()))?;
-
-    let mut items = Vec::new();
-    let mut total_count: usize = 0;
-
-    while let Some(entry) = entries.next_entry().await.map_err(AppError::Io)? {
-        total_count += 1;
-
-        if items.len() >= max_items {
-            continue;
+    let root = canonical_root.to_owned();
+    let dir = dir_path.to_owned();
+    // Read one snapshot on the blocking pool instead of dispatching a
+    // separate blocking task for every directory entry.
+    tokio::task::spawn_blocking(move || {
+        let entries =
+            fs::read_dir(&dir).map_err(|_| AppError::NotFound("Cannot read directory".into()))?;
+        let mut items = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            items.push(FileEntry::from_path_and_metadata(&root, &path, &metadata));
         }
-
-        let entry_path = entry.path();
-
-        // symlink_metadata never follows links: symlinks are still listed,
-        // but a symlinked directory is classified as a plain entry rather
-        // than a traversable directory.
-        let metadata = tokio::fs::symlink_metadata(&entry_path)
-            .await
-            .map_err(AppError::Io)?;
-
-        items.push(FileEntry::from_path_and_metadata(
-            canonical_root,
-            &entry_path,
-            &metadata,
-        ));
-    }
-
-    // Counts reflect only returned entries, not truncated ones.
-    let num_dirs = items.iter().filter(|e| e.is_dir).count();
-    let num_files = items.iter().filter(|e| !e.is_dir).count();
-    let truncated = total_count > max_items;
-
-    let listing_path = dir_path
-        .strip_prefix(canonical_root)
-        .unwrap_or(Path::new(""))
-        .to_string_lossy()
-        .into_owned();
-
-    Ok(DirListing {
-        path: listing_path,
-        items,
-        num_dirs,
-        num_files,
-        total: if truncated { Some(total_count) } else { None },
-        truncated,
+        // Keep equal names and secondary sort ties deterministic across
+        // directory scans. Filesystem enumeration order is unspecified.
+        items.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase(), e.name.clone()));
+        let num_dirs = items.partition_point(|entry| entry.is_dir);
+        let num_files = items.len() - num_dirs;
+        Ok(DirListing {
+            path: dir
+                .strip_prefix(&root)
+                .unwrap_or(Path::new(""))
+                .to_string_lossy()
+                .into_owned(),
+            num_dirs,
+            num_files,
+            total: Some(items.len()),
+            items,
+            truncated: false,
+        })
     })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 pub(crate) async fn file_info(
@@ -244,59 +252,98 @@ pub(crate) async fn file_info(
     ))
 }
 
-pub(crate) async fn read_text_content(file_path: &Path) -> Result<String, AppError> {
-    const MAX_SIZE: u64 = 5 * 1024 * 1024; // 5 MB
+const MAX_TEXT_SIZE: u64 = 5 * 1024 * 1024;
 
-    let metadata = tokio::fs::metadata(file_path)
-        .await
-        .map_err(|_| AppError::NotFound("File not found".into()))?;
-
-    if metadata.len() > MAX_SIZE {
-        return Err(AppError::BadRequest(
-            "File exceeds 5 MB text preview limit".into(),
-        ));
-    }
-
-    let bytes = tokio::fs::read(file_path).await.map_err(AppError::Io)?;
-
-    String::from_utf8(bytes)
-        .map_err(|_| AppError::BadRequest("File appears to be binary, not text".into()))
+pub(crate) fn revision(content: &[u8]) -> String {
+    format!("\"{}\"", blake3::hash(content))
 }
 
-pub(crate) async fn write_file(file_path: &Path, content: &[u8]) -> Result<(), AppError> {
+pub(crate) async fn read_text_content(file_path: &Path) -> Result<String, AppError> {
+    use tokio::io::AsyncReadExt;
+    let metadata = tokio::fs::metadata(file_path).await?;
+    if !metadata.is_file() {
+        return Err(AppError::BadRequest("Expected a regular file".into()));
+    }
+    let file = tokio::fs::File::open(file_path).await?;
+    let mut bytes = Vec::new();
+    if metadata.len() <= MAX_TEXT_SIZE {
+        file.take(MAX_TEXT_SIZE + 1).read_to_end(&mut bytes).await?;
+    }
+    if metadata.len() > MAX_TEXT_SIZE || bytes.len() as u64 > MAX_TEXT_SIZE {
+        return Err(AppError::BadRequest(
+            "File exceeds 5 MiB text editor limit".into(),
+        ));
+    }
+    if bytes.contains(&0) {
+        return Err(AppError::BadRequest("File contains binary data".into()));
+    }
+    String::from_utf8(bytes).map_err(|_| AppError::BadRequest("File is not UTF-8 text".into()))
+}
+
+// Only the compare-and-publish step is serialized. Staging and flushing
+// unrelated edits can proceed concurrently.
+static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn write_file(
+    file_path: &Path,
+    content: &[u8],
+    if_match: Option<&str>,
+) -> Result<bool, AppError> {
     let parent = file_path
         .parent()
         .ok_or_else(|| AppError::BadRequest("Invalid file path".into()))?;
-
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(AppError::Io)?;
-
-    let tmp_name = format!(".rustyfile_tmp_{}", uuid::Uuid::new_v4().as_hyphenated());
-    let tmp_path = parent.join(tmp_name);
-
-    {
-        use tokio::io::AsyncWriteExt;
-
-        let mut opts = tokio::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-
-        let mut file = opts.open(&tmp_path).await.map_err(AppError::Io)?;
-        file.write_all(content).await.map_err(AppError::Io)?;
-        file.sync_data().await.map_err(AppError::Io)?;
+    if if_match.is_none() {
+        fs::create_dir_all(parent)?;
+    } else if !parent.exists() {
+        return Ok(false);
     }
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".rustyfile_tmp_")
+        .tempfile_in(parent)?;
+    tmp.write_all(content)?;
+    tmp.as_file().sync_data()?;
 
-    tokio::fs::rename(&tmp_path, file_path).await.map_err(|e| {
-        let tmp = tmp_path.clone();
-        tokio::spawn(async move {
-            let _ = tokio::fs::remove_file(tmp).await;
-        });
-        AppError::Io(e)
-    })?;
-
-    Ok(())
+    let _guard = PUBLISH.lock().unwrap();
+    let metadata = match fs::symlink_metadata(file_path) {
+        Ok(meta) if meta.is_file() => Some(meta),
+        Ok(_) => return Err(AppError::Conflict("Expected a regular file".into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(expected) = if_match {
+        let Some(current) = metadata.as_ref() else {
+            return Ok(false);
+        };
+        if expected != "*" {
+            if current.len() > MAX_TEXT_SIZE {
+                return Ok(false);
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(file_path)?
+                .take(MAX_TEXT_SIZE + 1)
+                .read_to_end(&mut bytes)?;
+            let tag = revision(&bytes);
+            if !expected.split(',').any(|candidate| candidate.trim() == tag) {
+                return Ok(false);
+            }
+            if content.len() as u64 > MAX_TEXT_SIZE {
+                return Err(AppError::BadRequest(
+                    "File exceeds 5 MiB text editor limit".into(),
+                ));
+            }
+        }
+    }
+    if let Some(existing) = metadata {
+        let permissions = existing.permissions();
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            fs::Permissions::from_mode(permissions.mode() & 0o777)
+        };
+        tmp.as_file().set_permissions(permissions)?;
+    }
+    tmp.persist(file_path).map_err(|e| AppError::Io(e.error))?;
+    Ok(true)
 }
 
 pub(crate) async fn create_directory(dir_path: &Path) -> Result<(), AppError> {
@@ -314,26 +361,23 @@ pub(crate) async fn create_directory(dir_path: &Path) -> Result<(), AppError> {
         })
 }
 
-pub(crate) async fn delete(canonical_root: &Path, file_path: &Path) -> Result<(), AppError> {
+pub(crate) async fn delete(canonical_root: &Path, file_path: &Path) -> Result<bool, AppError> {
     if file_path == canonical_root {
         return Err(AppError::Forbidden(
             "Cannot delete the root directory".into(),
         ));
     }
 
-    let metadata = tokio::fs::metadata(file_path)
+    let metadata = tokio::fs::symlink_metadata(file_path)
         .await
         .map_err(|_| AppError::NotFound("Path not found".into()))?;
 
     if metadata.is_dir() {
-        tokio::fs::remove_dir_all(file_path)
-            .await
-            .map_err(AppError::Io)
+        tokio::fs::remove_dir_all(file_path).await?;
     } else {
-        tokio::fs::remove_file(file_path)
-            .await
-            .map_err(AppError::Io)
+        tokio::fs::remove_file(file_path).await?;
     }
+    Ok(metadata.is_dir())
 }
 
 /// TOCTOU: `overwrite=false` has an inherent race between `exists()` and
@@ -345,7 +389,7 @@ pub(crate) async fn rename(from: &Path, to: &Path, overwrite: bool) -> Result<()
             .map_err(AppError::Io)?;
     }
 
-    if !overwrite && to.exists() {
+    if !overwrite && tokio::fs::symlink_metadata(to).await.is_ok() {
         return Err(AppError::Conflict("Destination already exists".into()));
     }
 
