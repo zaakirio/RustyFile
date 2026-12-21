@@ -1,14 +1,15 @@
 [package]
 name = "rustyfile"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.91"
 
 [features]
 default = ["embed-frontend"]
 embed-frontend = ["dep:rust-embed"]
 
 [dependencies]
+tempfile = "3"
 axum = { version = "0.8", features = ["macros", "multipart"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
 tower = { version = "0.5", features = ["timeout"] }
@@ -50,7 +51,6 @@ tar = "0.4.46"
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls", "stream", "multipart"] }
-tempfile = "3"
 tokio-test = "0.4"
 
 [profile.release]
