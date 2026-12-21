@@ -38,6 +38,10 @@ function seed() {
   write('Scope/visible.txt', 'delete')
   write('slow.txt', 'old')
   write('large.txt', large)
+  mkdirSync(join(root, 'Reports'))
+  for (let n = 0; n < 2100; n++) {
+    write(`Reports/report-${n}.txt`, `invoice record ${n} for contract number ${n + 2114}.\n`.repeat(20))
+  }
   for (let n = 0; n < 101; n++) write(`Many/item-${String(n).padStart(3, '0')}.txt`, 'data')
 }
 
@@ -286,6 +290,13 @@ try {
   await checkDeletion(page)
   await checkShare(page, browser)
   await checkPages(page)
+  const response = await page.request.get('/api/fs/search?scope=both&q=invoice', { timeout: 5000 })
+  assert.equal(response.status(), 200)
+  const { total, results } = await response.json()
+  assert.equal(total, 2100)
+  assert.equal(new Set(results.map(hit => hit.path)).size, 50)
+  assert(results.every(hit => hit.path.startsWith('Reports/') && hit.snippet.includes('invoice')))
+  console.log('PASS combined search returns snippets and counts all 2100 matches')
   await checkUpload(page)
   await checkEditor(page)
   await checkMobile(browser)
