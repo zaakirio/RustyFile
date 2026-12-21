@@ -255,6 +255,11 @@ async fn download(
     headers: HeaderMap,
 ) -> Result<Response<Body>, AppError> {
     let share = load_share(&state, &token).await?;
+    if share.kind != "download" {
+        return Err(AppError::Forbidden(
+            "This share only accepts uploads".into(),
+        ));
+    }
     authorize(&state, &share, &headers, query.t.as_deref())?;
 
     let resolved = file_ops::safe_resolve(&state.canonical_root, &share.path)?;
